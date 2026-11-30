@@ -3,7 +3,7 @@ info:
   title: Mobtwig HTTP API
   version: 0.0.1-SNAPSHOT
   description: |
-    현재 구현한 홈 SDUI·작품 검색·상세·리뷰·댓글·커뮤니티·회원 인증·관리자 등록 API의 계약입니다.
+    현재 구현한 홈 SDUI·작품 검색·상세·설정집·리뷰·댓글·커뮤니티·회원 인증·계정 관리·관리자 등록 API의 계약입니다.
     이 명세를 포함한 커밋이 배포된 서버에서 사용합니다.
     공개 조회에는 로그인이 필요하지 않습니다. 관리자 API는 SESSION 쿠키와 활성 ADMIN 권한을 사용합니다.
     회원 인증 API는 별도의 MEMBER_SESSION 쿠키를 사용합니다.
@@ -27,6 +27,8 @@ tags:
     description: 공개 리뷰·평점과 댓글, 본인 작성물 관리, 공감·신고 접수를 제공합니다. 관리자 심사·자동 숨김·이미지 첨부·추가 정렬은 포함하지 않습니다.
   - name: 커뮤니티
     description: 작품별·주제별·홍보 게시판, 게시글·댓글, 이미지·이모티콘·초안과 게시글 공감·신고를 제공합니다.
+  - name: 설정집
+    description: 읽은 회차 또는 회원이 선택한 공개 범위로 항목과 관계를 제한합니다.
   - name: 관리자 인증
     description: 세션과 CSRF 토큰으로 로그인 상태를 관리합니다.
   - name: 관리자 등록
@@ -100,7 +102,10 @@ paths:
         genre는 선택적인 장르 이름입니다. 앞뒤 공백을 제거하고 검색어·종류와 AND로 결합하며 반복 지정하면 첫 번째 값을 사용합니다.
         장르 생략은 모든 장르를 포함합니다. 이름이 일치하는 장르 연결이 없으면 빈 배열이며 카테고리 이름으로 대체하지 않습니다.
         빈 값이나 긴 값도 검색하며 일치하는 장르가 없으면 빈 배열입니다. 장르 이름의 %, _, !는 와일드카드가 아닙니다.
-        결과는 출간일·DB ID 내림차순의 전체 일치 목록이며 공동 저자나 복수 장르 때문에 작품이 중복되지 않습니다.
+        categoryId·price·publishedFrom·publishedTo는 다른 검색 조건과 AND로 결합합니다. 추가 조건은 각각 한 번만 보냅니다.
+        paid는 작품 전체 또는 현재 공개 회차에 0보다 큰 가격의 상품이 있는 작품이며 free는 그러한 상품이 없는 작품입니다.
+        기본 latest는 출간일·DB ID, popular는 찜 수·평점·출간일·DB ID, rating은 평점·출간일·DB ID 내림차순입니다.
+        전체 일치 목록을 반환하며 공동 저자나 복수 장르 때문에 작품이 중복되지 않습니다.
         조회수·최근 본 기록·읽기 위치를 변경하지 않습니다. 공개 자료의 필수 정보 오류는 500입니다.
       parameters:
         - name: query
@@ -121,6 +126,24 @@ paths:
           required: false
           description: 이름이 일치하는 장르를 가진 작품으로 제한하며 생략하면 모든 장르를 포함합니다.
           schema: {type: string}
+        - name: categoryId
+          in: query
+          description: /works/search-filters의 카테고리 ID입니다. 생략하면 제한하지 않습니다.
+          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+        - name: price
+          in: query
+          schema: {type: string, enum: [all, free, paid], default: all}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [latest, popular, rating], default: latest}
+        - name: publishedFrom
+          in: query
+          description: 발행일 하한을 포함합니다. YYYY-MM-DD 형식이며 시작일은 종료일보다 늦을 수 없습니다.
+          schema: {type: string, format: date}
+        - name: publishedTo
+          in: query
+          description: 발행일 상한을 포함합니다. 생략하면 상한을 제한하지 않습니다.
+          schema: {type: string, format: date}
       responses:
         '200':
           description: 검색 결과이며 일치하는 공개 작품이 없으면 빈 배열입니다.
@@ -139,6 +162,29 @@ paths:
                   value: []
         '400': {$ref: '#/components/responses/BadRequest'}
         '500': {$ref: '#/components/responses/ServerError'}
+  /works/search-filters:
+    get:
+      tags: [공개 조회]
+      operationId: getWorkSearchFilters
+      summary: DB에 등록된 검색 카테고리를 조회합니다.
+      description: 표시 순서와 ID 오름차순이며 등록한 카테고리가 없으면 categories는 빈 배열입니다.
+      responses:
+        '200':
+          description: 검색에서 선택할 카테고리입니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [categories]
+                properties:
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: {type: string, pattern: '^-?[1-9][0-9]*$'}
+                        name: {type: string, minLength: 1, maxLength: 50}
   /sdui/home:
     get:
       tags: [공개 조회]
@@ -1296,6 +1342,59 @@ paths:
           $ref: '#/components/responses/SignupFieldError'
         '503':
           $ref: '#/components/responses/SignupDisabled'
+  /api/auth/password-reset:
+    post:
+      tags: [회원 인증]
+      operationId: resetMemberPassword
+      summary: 이메일에 해당하는 활성 회원의 비밀번호를 재설정합니다.
+      description: |
+        현재 구현은 이메일 소유권 인증이나 재설정 토큰 없이 이메일과 새 비밀번호를 받습니다.
+        로그인은 필요하지 않지만 GET /api/auth/csrf에서 시작한 같은 MEMBER_SESSION과 CSRF 토큰이 필요합니다.
+        등록된 활성 이메일이면 비밀번호를 변경하고 해당 회원의 모든 저장된 로그인 세션을 종료합니다.
+        없는 이메일도 동일한 204를 반환하며 현재 요청의 회원 세션을 종료합니다. 응답은 no-store입니다.
+      security: [{MemberSessionCookie: [], MemberCsrfToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, passwordConfirmation]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+                password: {$ref: '#/components/schemas/MemberNewPassword'}
+                passwordConfirmation: {type: string, format: password, description: password와 같아야 합니다.}
+      responses:
+        '204': {description: 재설정 요청을 처리하고 현재 회원 쿠키를 만료합니다. 본문이 없습니다.}
+        '400': {$ref: '#/components/responses/MemberAccountError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: 회원 CSRF 검증에 실패했습니다.}
+  /api/members/account:
+    delete:
+      tags: [회원 인증]
+      operationId: withdrawMember
+      summary: 현재 비밀번호를 확인하고 회원을 탈퇴 상태로 변경합니다.
+      description: |
+        개인 읽기·서재·찜·설정·구독·수동 설정집 범위와 서버 초안을 정리합니다.
+        회원 상태를 WITHDRAWN으로 변경하고 이메일·닉네임·비밀번호를 익명화합니다. 공개 활동과 구매 이력은 보존합니다.
+        해당 회원의 모든 저장된 로그인 세션을 종료하며 응답은 no-store입니다.
+      security: [{MemberSessionCookie: [], MemberCsrfToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword]
+              properties:
+                currentPassword: {type: string, format: password, description: 현재 비밀번호이며 UTF-8 기준 72바이트 이하입니다.}
+      responses:
+        '204': {description: 탈퇴와 세션 종료를 완료했습니다. 본문이 없습니다.}
+        '400': {$ref: '#/components/responses/MemberAccountError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: 회원 CSRF 검증에 실패했습니다.}
   /api/auth/login:
     post:
       tags: [회원 인증]
@@ -2472,6 +2571,197 @@ paths:
                 type: string
         "404":
           description: 없는 정적 자원입니다.
+  /works/{slug}/wiki:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    get:
+      tags: [설정집]
+      operationId: getPublicWiki
+      summary: 비회원의 잠긴 설정집 목록을 조회합니다.
+      description: |
+        공개 작품과 현재 공개된 회차의 항목만 포함합니다. 비회원 범위는 0입니다.
+        잠긴 항목에는 id·type·revealChapterNumber만 있으며 이름·요약·본문·별칭·세부 분류를 내리지 않습니다.
+        읽기 기록·소장 권한·조회수를 변경하지 않으며 모든 설정집 응답은 no-store입니다.
+      responses:
+        '200': {$ref: '#/components/responses/WikiView'}
+        '404': {$ref: '#/components/responses/WikiError'}
+  /api/members/works/{slug}/wiki:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    get:
+      tags: [설정집]
+      operationId: getMemberWiki
+      summary: 본인의 공개 범위를 적용한 설정집을 조회합니다.
+      description: |
+        수동 범위가 없으면 reading_progress.max_chapter_id, NULL이면 chapter_id를 사용합니다. 기록이 없으면 범위는 0입니다.
+        현재 공개된 회차만 선택지와 항목에 포함합니다. 범위 회차가 비공개로 바뀌면 해당 번호 이하의 공개 회차까지만 적용합니다.
+        관계는 양 끝 항목과 관계 자체의 공개 회차가 모두 범위 안에 들어와야 응답에 포함합니다.
+      security: [{MemberSessionCookie: []}]
+      responses:
+        '200': {$ref: '#/components/responses/WikiView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/WikiError'}
+  /api/members/works/{slug}/wiki/range:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    put:
+      tags: [설정집]
+      operationId: setMemberWikiRange
+      summary: 작품의 설정집 공개 범위를 수동으로 지정합니다.
+      description: |
+        같은 작품의 현재 공개된 회차만 허용합니다. 읽은 범위보다 넓거나 좁게 정할 수 있습니다.
+        스포일러 확인은 클라이언트에서 처리하며 동의를 저장하지 않습니다. 읽기 위치·진행률·소장 권한은 변경하지 않습니다.
+      security: [{MemberSessionCookie: [], MemberCsrfToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [chapterId]
+              properties:
+                chapterId: {$ref: '#/components/schemas/ReviewIdentifier'}
+      responses:
+        '200': {$ref: '#/components/responses/WikiView'}
+        '400': {$ref: '#/components/responses/WikiError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: 회원 CSRF 검증에 실패했습니다.}
+        '404': {$ref: '#/components/responses/WikiError'}
+    delete:
+      tags: [설정집]
+      operationId: resetMemberWikiRange
+      summary: 수동 범위를 삭제하고 읽은 범위로 돌아갑니다.
+      security: [{MemberSessionCookie: [], MemberCsrfToken: []}]
+      responses:
+        '200': {$ref: '#/components/responses/WikiView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: 회원 CSRF 검증에 실패했습니다.}
+        '404': {$ref: '#/components/responses/WikiError'}
+  /api/admin/works/{slug}/wiki:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    get:
+      tags: [관리자 등록, 설정집]
+      operationId: getAdminWiki
+      summary: 항목·관계 원문과 공개 회차 선택지를 조회합니다.
+      description: 활성 ADMIN 세션만 사용하며 숨긴 작품도 편집할 수 있습니다.
+      security: [{SessionCookie: []}]
+      responses:
+        '200':
+          description: 현재 작품의 설정집 편집 자료입니다.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WikiAdminView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+  /api/admin/works/{slug}/wiki/entries:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    post:
+      tags: [관리자 등록, 설정집]
+      operationId: createWikiEntry
+      summary: 작품에 설정집 항목을 등록합니다.
+      description: 같은 작품 안에서 이름이 고유해야 하며 공개 회차는 이미 공개되어 있어야 합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WikiEntryInput'}
+      responses:
+        '201': {$ref: '#/components/responses/WikiId'}
+        '400': {$ref: '#/components/responses/WikiError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+        '409': {$ref: '#/components/responses/WikiError'}
+  /api/admin/works/{slug}/wiki/entries/{id}:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+      - $ref: '#/components/parameters/WikiId'
+    put:
+      tags: [관리자 등록, 설정집]
+      operationId: updateWikiEntry
+      summary: 작품 안의 설정집 항목을 수정합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WikiEntryInput'}
+      responses:
+        '200': {$ref: '#/components/responses/WikiId'}
+        '400': {$ref: '#/components/responses/WikiError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+        '409': {$ref: '#/components/responses/WikiError'}
+    delete:
+      tags: [관리자 등록, 설정집]
+      operationId: deleteWikiEntry
+      summary: 항목과 이 항목의 연결 관계를 함께 삭제합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      responses:
+        '204': {description: 항목과 연결 관계를 삭제했습니다.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+  /api/admin/works/{slug}/wiki/relations:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+    post:
+      tags: [관리자 등록, 설정집]
+      operationId: createWikiRelation
+      summary: 같은 작품의 두 항목 사이에 관계를 등록합니다.
+      description: 서로 다른 두 항목과 공개된 관계 공개 회차를 지정합니다. 같은 방향의 항목 쌍은 하나만 등록합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WikiRelationInput'}
+      responses:
+        '201': {$ref: '#/components/responses/WikiId'}
+        '400': {$ref: '#/components/responses/WikiError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+        '409': {$ref: '#/components/responses/WikiError'}
+  /api/admin/works/{slug}/wiki/relations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/MagazineSlug'
+      - $ref: '#/components/parameters/WikiId'
+    put:
+      tags: [관리자 등록, 설정집]
+      operationId: updateWikiRelation
+      summary: 작품 안의 관계를 수정합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WikiRelationInput'}
+      responses:
+        '200': {$ref: '#/components/responses/WikiId'}
+        '400': {$ref: '#/components/responses/WikiError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
+        '409': {$ref: '#/components/responses/WikiError'}
+    delete:
+      tags: [관리자 등록, 설정집]
+      operationId: deleteWikiRelation
+      summary: 작품 안의 관계를 삭제합니다.
+      security: [{SessionCookie: [], CsrfTokenHeader: []}]
+      responses:
+        '204': {description: 관계를 삭제했습니다.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/WikiError'}
 components:
   securitySchemes:
     MemberSessionCookie:
@@ -2498,6 +2788,12 @@ components:
       name: X-CSRF-TOKEN
       description: GET /api/admin/csrf의 token입니다. Swagger UI는 관리자 POST에 자동으로 넣으며 직접 작성한 클라이언트에서는 같은 세션으로 조회·전송합니다.
   parameters:
+    WikiId:
+      name: id
+      in: path
+      required: true
+      description: 설정집 항목 또는 관계의 DB ID입니다.
+      schema: {type: integer, format: int64}
     ReviewWorkSlug:
       name: slug
       in: path
@@ -2691,6 +2987,48 @@ components:
         type: string
         pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$
   responses:
+    MemberAccountError:
+      description: 계정 변경 입력 또는 현재 비밀번호가 올바르지 않습니다. 계정 존재 여부나 요청 원문은 반환하지 않습니다.
+      headers:
+        Cache-Control: {schema: {type: string, enum: [no-store]}}
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [INVALID_ACCOUNT_INPUT, INVALID_EMAIL, INVALID_CURRENT_PASSWORD, INVALID_PASSWORD, PASSWORD_TOO_LONG, PASSWORD_CONFIRMATION_MISMATCH]
+    WikiView:
+      description: 공개 범위를 적용한 설정집입니다.
+      headers:
+        Cache-Control: {schema: {type: string, enum: [no-store]}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WikiView'}
+    WikiId:
+      description: 등록 또는 수정한 설정집 자료의 ID입니다.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties:
+              id: {$ref: '#/components/schemas/ReviewIdentifier'}
+    WikiError:
+      description: 설정집 입력·공개 회차·작품 소속·중복 관계를 확인하십시오.
+      headers:
+        Cache-Control: {schema: {type: string, enum: [no-store]}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message]
+            properties:
+              code: {type: string, pattern: '^WIKI_[0-9]{3}$'}
+              message: {type: string}
     WorkFollowError:
       description: 잘못된 요청이거나 공개 작품을 찾을 수 없습니다.
       content:
@@ -3034,6 +3372,128 @@ components:
             type: string
             format: binary
   schemas:
+    MemberNewPassword:
+      type: string
+      format: password
+      minLength: 8
+      description: 영문과 숫자를 각각 포함하며 UTF-8 기준 72바이트 이하입니다.
+    WikiWork:
+      type: object
+      required: [id, title, kind, imageUrl]
+      properties:
+        id: {$ref: '#/components/schemas/Slug'}
+        title: {type: string}
+        kind: {$ref: '#/components/schemas/WorkKind'}
+        imageUrl: {type: string, nullable: true}
+    WikiChapter:
+      type: object
+      required: [id, number, title]
+      properties:
+        id: {$ref: '#/components/schemas/ReviewIdentifier'}
+        number: {type: integer, minimum: 1}
+        title: {type: string}
+    WikiScope:
+      type: object
+      required: [mode, chapterId, chapterNumber, readChapterNumber]
+      properties:
+        mode: {type: string, enum: [automatic, manual]}
+        chapterId: {type: string, nullable: true, pattern: '^-?[1-9][0-9]*$'}
+        chapterNumber: {type: integer, minimum: 0}
+        readChapterNumber: {type: integer, minimum: 0}
+    WikiLockedEntry:
+      type: object
+      additionalProperties: false
+      required: [id, type, revealChapterNumber]
+      properties:
+        id: {$ref: '#/components/schemas/ReviewIdentifier'}
+        type: {type: string, enum: [CHARACTER, WORLD, ITEM, CONCEPT]}
+        revealChapterNumber: {type: integer, minimum: 1}
+    WikiOpenEntry:
+      type: object
+      required: [id, type, revealChapterNumber, name, subtype, tagline, summary, body]
+      properties:
+        id: {$ref: '#/components/schemas/ReviewIdentifier'}
+        type: {type: string, enum: [CHARACTER, WORLD, ITEM, CONCEPT]}
+        revealChapterNumber: {type: integer, minimum: 1}
+        name: {type: string, minLength: 1, maxLength: 100}
+        subtype: {type: string, nullable: true, maxLength: 30}
+        tagline: {type: string, nullable: true, maxLength: 100}
+        summary: {type: string, minLength: 1, maxLength: 200}
+        body: {type: string, minLength: 1}
+    WikiRelation:
+      type: object
+      required: [id, fromEntryId, toEntryId, label, revealChapterNumber]
+      properties:
+        id: {$ref: '#/components/schemas/ReviewIdentifier'}
+        fromEntryId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        toEntryId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        label: {type: string, minLength: 1, maxLength: 100}
+        revealChapterNumber: {type: integer, minimum: 1}
+    WikiView:
+      type: object
+      required: [work, scope, chapters, entries, relations]
+      properties:
+        work: {$ref: '#/components/schemas/WikiWork'}
+        scope: {$ref: '#/components/schemas/WikiScope'}
+        chapters:
+          type: array
+          items: {$ref: '#/components/schemas/WikiChapter'}
+        entries:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/WikiLockedEntry'
+              - $ref: '#/components/schemas/WikiOpenEntry'
+        relations:
+          type: array
+          items: {$ref: '#/components/schemas/WikiRelation'}
+    WikiAdminView:
+      type: object
+      required: [work, chapters, entries, relations]
+      properties:
+        work: {$ref: '#/components/schemas/WikiWork'}
+        chapters:
+          type: array
+          items: {$ref: '#/components/schemas/WikiChapter'}
+        entries:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/WikiOpenEntry'
+              - type: object
+                required: [chapterId]
+                properties:
+                  chapterId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        relations:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/WikiRelation'
+              - type: object
+                required: [chapterId]
+                properties:
+                  chapterId: {$ref: '#/components/schemas/ReviewIdentifier'}
+    WikiEntryInput:
+      type: object
+      additionalProperties: false
+      required: [chapterId, type, name, summary, body]
+      properties:
+        chapterId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        type: {type: string, enum: [CHARACTER, WORLD, ITEM, CONCEPT]}
+        name: {type: string, minLength: 1, maxLength: 100}
+        subtype: {type: string, nullable: true, minLength: 1, maxLength: 30}
+        tagline: {type: string, nullable: true, minLength: 1, maxLength: 100}
+        summary: {type: string, minLength: 1, maxLength: 200}
+        body: {type: string, minLength: 1, maxLength: 10000}
+    WikiRelationInput:
+      type: object
+      additionalProperties: false
+      required: [fromEntryId, toEntryId, chapterId, label]
+      properties:
+        fromEntryId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        toEntryId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        chapterId: {$ref: '#/components/schemas/ReviewIdentifier'}
+        label: {type: string, minLength: 1, maxLength: 100}
     WorkFollowState:
       type: object
       required: [favorite, subscribed]

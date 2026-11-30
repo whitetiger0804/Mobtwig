@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useMemberAuth } from './memberAuth';
+import { accountErrors, withdrawMember, type AccountErrors } from './memberAccount';
 import { PasswordChangeProblem, validatePasswordChange, type PasswordChangeFields, type PasswordChangeInput } from './memberPassword';
 import { readPurchaseHistory, type PurchaseRecord } from './purchases';
 import { useApiUrl } from './serverConnection';
@@ -108,7 +109,7 @@ function AccountMenu({ title, subtitle, icon, onPress, disabled = false, warm = 
  *
  * @remarks
  * 입력은 화면 메모리에만 두고 쿠키와 CSRF로 이메일 로그인을 확인합니다.
- * 비밀번호 복구와 외부 로그인은 아직 비활성 상태입니다.
+ * 비밀번호 찾기는 이메일 입력 화면으로 연결하며 외부 로그인은 아직 비활성 상태입니다.
  *
  * @returns 로그인 시안의 입력·동작·하단 가입 영역입니다.
  */
@@ -168,7 +169,7 @@ export function LoginScreen() {
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: true }} disabled style={[styles.socialButton, styles.kakaoButton]}>
         <Icon name="comment" color="#1D2520" size={26} /><Text style={[s.text, styles.socialLabel, styles.kakaoLabel]}>카카오 계정으로 로그인</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityState={{ disabled: true }} disabled style={styles.recovery}><Text style={[s.text, styles.smallText]}>비밀번호를 잊으셨나요?</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => app.navigate({ screen: 'passwordRecovery', registeredEmail: identity })} style={styles.recovery}><Text style={[s.text, styles.smallText]}>비밀번호를 잊으셨나요?</Text></Pressable>
       <View style={[styles.authFooter, styles.loginFooter]}>
         <Text style={[s.text, styles.smallText]}>계정이 없으신가요?</Text>
         <Pressable accessibilityRole="button" onPress={() => app.navigate({ screen: 'signup' })}><Text style={[s.text, styles.textLink]}>가입하기</Text></Pressable>
@@ -454,8 +455,7 @@ export function PurchaseHistoryScreen() {
  * 회원 카드, 계정 정보 표와 비밀번호·탈퇴·로그아웃 메뉴를 표시합니다.
  *
  * @remarks
- * 이름·회원 번호·이메일·가입일은 현재 서버 세션에서 읽습니다. 비밀번호와 탈퇴 패널은
- * 화면 이동만 수행하며 인증 상태를 바꾸지 않습니다.
+ * 이름·회원 번호·이메일·가입일은 현재 서버 세션에서 읽습니다.
  *
  * @returns 계정 설정 시안의 카드·정보 행·하단 동작입니다.
  */
@@ -556,25 +556,88 @@ export function PasswordScreen() {
   );
 }
 
+/** 이메일과 새 비밀번호를 받아 변경한 뒤 이메일을 채운 로그인 화면으로 이동합니다. */
+export function PasswordRecoveryScreen() {
+  const app = useApp();
+  const { client } = useMemberAuth();
+  const [email, setEmail] = useState(app.baseRoute.registeredEmail ?? '');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<AccountErrors>({});
+  const pending = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    setPassword(''); setConfirmation(''); setBusy(false); setErrors({});
+    return () => { pending.current = null; };
+  }, [client]);
+  const submit = async () => {
+    if (pending.current) return;
+    const operation = {}; pending.current = operation;
+    const current = () => pending.current === operation;
+    setBusy(true); setErrors({});
+    try {
+      await client.resetPassword(email, password, confirmation);
+      if (current()) {
+        pending.current = null; setBusy(false);
+        app.navigate({ screen: 'login', registeredEmail: email.trim().toLowerCase() }, true);
+      }
+      client.completeAccountChange();
+    } catch (failure) { if (current()) setErrors(accountErrors(failure)); }
+    finally { if (current()) { pending.current = null; setBusy(false); } }
+  };
+  return <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={[styles.authPage, styles.passwordPage]}>
+    <AccountField label="이메일" value={email} onChangeText={setEmail} placeholder="가입한 이메일" disabled={busy} error={errors.email} />
+    <View style={styles.passwordGap}><AccountField label="새 비밀번호" value={password} onChangeText={setPassword} placeholder="영문·숫자 포함 8자 이상" password disabled={busy} error={errors.password} /></View>
+    <View style={styles.passwordGap}><AccountField label="새 비밀번호 확인" value={confirmation} onChangeText={setConfirmation} placeholder="새 비밀번호 다시 입력" password disabled={busy} error={errors.passwordConfirmation} /></View>
+    <SignupFieldError message={errors.request} />
+    <View style={styles.passwordSubmit}><Action label="비밀번호 변경" disabled={busy} onPress={() => void submit()} style={styles.authButton} /></View>
+  </ScrollView>;
+}
+
 /**
  * 경고 아이콘, 탈퇴 안내와 계속 이용하기·탈퇴하기 동작을 표시합니다.
  *
  * @remarks
- * 계속 이용하기는 열린 패널을 닫습니다. 탈퇴 실행은 비활성화되어 있으며
- * 회원 확인·인증 변경·데이터 삭제는 수행하지 않습니다.
+ * 현재 비밀번호로 본인 계정의 탈퇴를 확인하고 완료 후 로그인 화면으로 이동합니다.
  *
  * @returns 탈퇴 확인 시안의 하단 패널 내용입니다.
  */
 export function WithdrawScreen() {
   const app = useApp();
+  const { client } = useMemberAuth();
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<AccountErrors>({});
+  const pending = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    setPassword(''); setBusy(false); setErrors({});
+    return () => { pending.current = null; };
+  }, [client]);
+  const submit = async () => {
+    if (pending.current) return;
+    const operation = {}; pending.current = operation;
+    const current = () => pending.current === operation;
+    setBusy(true); setErrors({});
+    try {
+      await withdrawMember(client, password);
+      if (current()) {
+        pending.current = null; setBusy(false);
+        app.navigate({ screen: 'login' }, true);
+      }
+      client.completeAccountChange();
+    } catch (failure) { if (current()) setErrors(accountErrors(failure)); }
+    finally { if (current()) { pending.current = null; setBusy(false); } }
+  };
   return (
     <View style={styles.withdrawPage}>
       <View style={styles.warning}><Icon name="warning" size={24} color={colors.brown} /></View>
       <Text style={[s.title, styles.withdrawTitle]}>모북이를 탈퇴하시겠습니까?</Text>
       <Text style={[s.text, styles.withdrawDescription]}>계정과 저장한 독서 기록이 삭제됩니다.{'\n'}탈퇴 후에는 복구할 수 없습니다.</Text>
       <Text style={[s.muted, styles.withdrawHint]}>계속 읽고 싶은 작품이 있다면 한 번 더 확인해 주세요.</Text>
-      <Action label="계속 이용하기" onPress={app.back} style={styles.authButton} />
-      <Pressable accessibilityRole="button" accessibilityState={{ disabled: true }} disabled style={styles.withdrawAction}><Text style={[s.text, styles.withdrawLabel]}>탈퇴하기</Text></Pressable>
+      <View style={styles.withdrawField}><AccountField label="현재 비밀번호" value={password} onChangeText={setPassword} placeholder="현재 비밀번호 입력" password disabled={busy} error={errors.currentPassword} /></View>
+      <SignupFieldError message={errors.request} />
+      <Action label="계속 이용하기" disabled={busy} onPress={app.back} style={styles.authButton} />
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => void submit()} style={styles.withdrawAction}><Text style={[s.text, styles.withdrawLabel]}>탈퇴하기</Text></Pressable>
     </View>
   );
 }
@@ -754,7 +817,8 @@ const styles = StyleSheet.create({
   warning: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EEE3D3', alignItems: 'center', justifyContent: 'center' },
   withdrawTitle: { marginTop: 26, fontSize: 23, lineHeight: 32 },
   withdrawDescription: { marginTop: 20, fontSize: 14, lineHeight: 22, color: '#625D50' },
-  withdrawHint: { marginTop: 32, marginBottom: 50, fontSize: 11 },
+  withdrawHint: { marginTop: 20, marginBottom: 24, fontSize: 11 },
+  withdrawField: { marginBottom: 20 },
   withdrawAction: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   settingsPage: { paddingHorizontal: 24, paddingBottom: 4, gap: 10 },
   settingsTitle: { fontSize: 20, lineHeight: 28, marginBottom: 4 },

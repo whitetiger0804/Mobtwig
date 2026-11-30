@@ -30,6 +30,11 @@ legend { padding: 0 6px; font-weight: 600; }
 .account { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .login-panel { max-width: 460px; }
 .account-form { max-width: 480px; }
+.wiki-list { display: grid; gap: 8px; margin-bottom: 20px; }
+.wiki-row, .wiki-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.wiki-row { padding: 10px 0; border-bottom: 1px solid #e1e7e2; }
+.wiki-row > span { flex: 1 1 240px; }
+.wiki-relations-heading { margin-top: 32px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .section-heading h2 { margin: 0; }
 .inline-form { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
