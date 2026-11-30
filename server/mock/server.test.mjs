@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createMockServer } from './index.mjs';
+import { readMemberLibrary } from '../../client/src/purchases.ts';
 
 // #region 테스트 서버와 요청 유틸리티
 
@@ -15,6 +16,81 @@ const fixturePath = join(mockDirectory, 'fixtures', 'home.json');
 const worksPath = join(mockDirectory, 'fixtures', 'works.json');
 const fixtures = JSON.parse(await readFile(fixturePath, 'utf8'));
 const works = JSON.parse(await readFile(worksPath, 'utf8'));
+const libraryPath = join(mockDirectory, 'fixtures', 'library.json');
+
+test('서재 예시는 클라이언트 응답 계약을 충족하고 종류별로 원래 순서를 유지합니다.', async context => {
+  const base = await startServer(context);
+  const path = '/api/members/library';
+  const client = { request: async path => {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    return response.json();
+  } };
+  const all = await readMemberLibrary(client, 'all');
+  assert.deepEqual(all.map(work => work.id), ['novel-record', 'book-quiet', 'magazine-frame', 'novel-dungeon']);
+  assert.deepEqual(all.map(work => work.libraryStatus), ['READING', 'WANT_TO_READ', 'READING', 'COMPLETED']);
+  for (const entry of all) {
+    const work = works.find(work => work.id === entry.id);
+    assert.ok(work);
+    assert.deepEqual(Object.keys(entry).sort(),
+      ['author', 'hasNextChapter', 'id', 'imageUrl', 'kind', 'lastReadChapterNumber', 'libraryStatus', 'statistics', 'title']);
+    for (const key of ['title', 'author', 'kind', 'imageUrl']) assert.equal(entry[key], work[key]);
+    if (entry.kind === 'novel') {
+      assert.deepEqual(Object.keys(entry.statistics).sort(), ['chapterCount', 'recommendations', 'views']);
+      assert.equal(entry.statistics.chapterCount, work.contents.length);
+    }
+    if (entry.lastReadChapterNumber !== null) {
+      assert.ok(entry.lastReadChapterNumber <= work.contents.length);
+      assert.equal(entry.hasNextChapter, entry.lastReadChapterNumber < work.contents.length);
+    }
+  }
+  assert.deepEqual(await client.request(path), all);
+  for (const kind of ['book', 'magazine', 'novel']) {
+    assert.deepEqual(await readMemberLibrary(client, kind), all.filter(work => work.kind === kind));
+  }
+});
+
+test('서재 예시에는 세션을 사용하지 않고 쓰기 요청과 잘못된 종류를 거절합니다.', async context => {
+  const base = await startServer(context);
+  const url = base + '/api/members/library';
+  const anonymous = await fetch(url);
+  assert.equal(anonymous.status, 200);
+  const extra = await fetch(url + '?memberId=another', { headers: { Cookie: 'MEMBER_SESSION=ignored' } });
+  assert.equal(extra.status, 200);
+  assert.equal(extra.headers.get('Set-Cookie'), null);
+  assert.deepEqual(await extra.json(), await anonymous.json());
+
+  for (const query of ['kind=', 'kind=other', 'kind=BOOK', 'kind=book&kind=book', 'kind=all&kind=novel']) {
+    const invalid = await fetch(url + '?' + query);
+    assert.equal(invalid.status, 400, query);
+    assert.equal(typeof (await invalid.json()).error, 'string');
+  }
+  const write = await fetch(url, { method: 'POST' });
+  assert.equal(write.status, 405);
+  assert.equal(write.headers.get('Allow'), 'GET');
+});
+
+test('서재 예시는 파일 갱신과 빈 목록을 반영하고 파일 오류는 500으로 반환합니다.', async context => {
+  const copied = await copyFixture(context, libraryPath);
+  const base = await startServer(context, { libraryPath: copied });
+  const url = base + '/api/members/library';
+  const all = await (await fetch(url)).json();
+  await writeFile(copied, JSON.stringify(all.filter(work => work.kind === 'book')), 'utf8');
+  const filtered = await fetch(url + '?kind=novel');
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(await filtered.json(), []);
+  await writeFile(copied, '[]', 'utf8');
+  assert.deepEqual(await (await fetch(url)).json(), []);
+  for (const invalid of ['{', '{}']) {
+    await writeFile(copied, invalid, 'utf8');
+    assert.equal((await fetch(url)).status, 500);
+  }
+  await unlink(copied);
+  const missing = await fetch(url);
+  assert.equal(missing.status, 500);
+  assert.deepEqual(await missing.json(), { error: '서재 응답 파일을 읽지 못했습니다.' });
+});
 
 test('공개 검색은 제목·저자·출판사의 일부와 종류를 사용하고 네 필드만 반환합니다.', async context => {
   const base = await startServer(context);
@@ -31,6 +107,27 @@ test('공개 검색은 제목·저자·출판사의 일부와 종류를 사용�
   assert.ok(results.some(work => work.id === 'book-quiet'));
   assert.ok(results.every(work => work.kind === 'book'));
   assert.deepEqual(await (await fetch(`${base}/works?query=not-found-search-104`)).json(), []);
+});
+
+test('장르는 명시한 연결 목록으로 검색어·종류와 결합하며 무장르와 미등록 이름은 제외합니다.', async context => {
+  const genreFile = await copyFixture(context, join(mockDirectory, 'fixtures', 'work-genres.json'));
+  await writeFile(genreFile, JSON.stringify({ 'novel-library': ['판타지', '현대판타지'] }), 'utf8');
+  const base = await startServer(context, { workGenresPath: genreFile });
+  const query = works.find(work => work.id === 'novel-library').title;
+  for (const genre of ['판타지', '현대판타지', ' \u00A0판타지\uFEFF ']) {
+    const response = await fetch(base + '/works?' + new URLSearchParams({ query, kind: 'novel', genre }));
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).map(work => work.id), ['novel-library']);
+  }
+  for (const parameters of [
+    { query, kind: 'book', genre: '판타지' },
+    { query, genre: '없는 장르' },
+    { query: works[0].title, genre: '판타지' },
+    { query, genre: '%' },
+  ]) {
+    assert.deepEqual(await (await fetch(base + '/works?' + new URLSearchParams(parameters))).json(), []);
+  }
+  assert.equal((await fetch(base + '/fixtures/work-genres.json')).status, 404);
 });
 
 test('검색어의 퍼센트·밑줄·느낌표·쉼표를 문자 그대로 검색합니다.', async context => {
@@ -50,12 +147,70 @@ test('검색어의 퍼센트·밑줄·느낌표·쉼표를 문자 그대로 검�
 test('검색 조건의 누락·공백·중복·길이·종류 오류를 400으로 구분합니다.', async context => {
   const base = await startServer(context);
   for (const parameters of ['', 'query=', 'query=+%C2%A0', 'query=a&query=b', 'query=a&kind=',
-    'query=a&kind=book&kind=book', 'query=a&kind=other', new URLSearchParams({ query: '😀'.repeat(201) }).toString()]) {
+    'query=a&kind=book&kind=book', 'query=a&kind=other', new URLSearchParams({ query: '😀'.repeat(201) }).toString(),
+    'query=a&genre=', 'query=a&genre=+%C2%A0', 'query=a&genre=x&genre=x',
+    new URLSearchParams({ query: 'a', genre: '😀'.repeat(51) }).toString()]) {
     assert.equal((await fetch(`${base}/works?${parameters}`)).status, 400, parameters);
   }
   const response = await fetch(`${base}/works?${new URLSearchParams({ query: '😀'.repeat(200) })}`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), []);
+  const genreBoundary = await fetch(base + '/works?' + new URLSearchParams({ query: 'a', genre: '😀'.repeat(50) }));
+  assert.equal(genreBoundary.status, 200);
+  assert.deepEqual(await genreBoundary.json(), []);
+});
+
+test('검색 선택지는 예시의 실제 카테고리이며 카테고리·가격·날짜·정렬을 결합합니다.', async context => {
+  const copied = await copyFixture(context, worksPath);
+  const samples = [
+    { ...works[0], id: 'free-book', title: '검색 무료', category: '문학', publishedAt: '2026-01-01', statistics: { wishlists: 4, rating: 5 } },
+    { ...works[0], id: 'paid-book', title: '검색 유료', category: '문학', publishedAt: '2026-01-02', products: [{ price: 300 }], statistics: { wishlists: 8, rating: 3 } },
+    { ...works[0], id: 'zero-book', title: '검색 영원', category: '과학', publishedAt: '2026-01-03', products: [{ price: 0 }], statistics: { wishlists: 4, rating: 4 } },
+  ];
+  await writeFile(copied, JSON.stringify(samples), 'utf8');
+  const base = await startServer(context, { worksPath: copied });
+  assert.deepEqual(await (await fetch(base + '/works/search-filters')).json(), {
+    categories: [{ id: '1', name: '문학' }, { id: '2', name: '과학' }],
+  });
+  const query = '/works?' + new URLSearchParams({ query: '검색' });
+  const ids = async options => (await (await fetch(base + query + options)).json()).map(work => work.id);
+  assert.deepEqual(await ids(''), ['zero-book', 'paid-book', 'free-book']);
+  assert.deepEqual(await ids('&sort=popular'), ['paid-book', 'free-book', 'zero-book']);
+  assert.deepEqual(await ids('&sort=rating'), ['free-book', 'zero-book', 'paid-book']);
+  assert.deepEqual(await ids('&price=free'), ['zero-book', 'free-book']);
+  assert.deepEqual(await ids('&price=paid&categoryId=1&publishedFrom=2026-01-02&publishedTo=2026-01-02&kind=book'), ['paid-book']);
+  assert.deepEqual(await ids('&categoryId=2&price=paid'), []);
+  assert.deepEqual(await ids('&categoryId=999'), []);
+  assert.deepEqual(await ids('&publishedTo=2026-01-01'), ['free-book']);
+  assert.deepEqual(await ids('&publishedFrom=2026-01-03'), ['zero-book']);
+  assert.ok((await (await fetch(base + query)).json()).every(work => Object.keys(work).length === 4));
+});
+
+test('웹소설 유료 조건은 현재 공개한 유료 회차가 하나라도 있을 때만 일치합니다.', async context => {
+  const copied = await copyFixture(context, worksPath);
+  const work = { ...works.find(work => work.kind === 'novel'), products: [
+    { chapterId: '1', price: 0, publishedAt: '2020-01-01T00:00:00Z' },
+    { chapterId: '2', price: 100, publishedAt: '2099-01-01T00:00:00Z' },
+    { chapterId: '3', price: 100, publishedAt: null },
+  ] };
+  await writeFile(copied, JSON.stringify([work]), 'utf8');
+  const base = await startServer(context, { worksPath: copied });
+  const url = base + '/works?' + new URLSearchParams({ query: work.title, kind: 'novel', price: 'paid' });
+  assert.deepEqual(await (await fetch(url)).json(), []);
+  work.products[1].publishedAt = '2020-01-01T00:00:00Z';
+  await writeFile(copied, JSON.stringify([work]), 'utf8');
+  assert.deepEqual((await (await fetch(url)).json()).map(work => work.id), [work.id]);
+});
+
+test('추가 검색 조건의 중복·잘못된 식별자·선택값·실제 없는 날짜를 거절합니다.', async context => {
+  const base = await startServer(context);
+  for (const parameters of ['categoryId=', 'categoryId=0', 'categoryId=-1', 'categoryId=9999999999999999999',
+    'categoryId=1&categoryId=1', 'price=', 'price=other', 'price=all&price=all', 'sort=oldest', 'sort=latest&sort=rating',
+    'publishedFrom=', 'publishedFrom=0000-01-01', 'publishedFrom=2026-02-29', 'publishedTo=2026-4-01',
+    'publishedFrom=2026-02-01&publishedTo=2026-01-01', 'publishedTo=2026-01-01&publishedTo=2026-01-01']) {
+    assert.equal((await fetch(`${base}/works?query=a&${parameters}`)).status, 400, parameters);
+  }
+  assert.equal((await fetch(`${base}/works?query=a&publishedFrom=2024-02-29`)).status, 200);
 });
 
 /**

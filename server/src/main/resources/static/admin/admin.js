@@ -8,6 +8,7 @@ let catalog;
 let busy = false;
 let chapterSequence = 0;
 let noticeTimer;
+let wiki;
 
 /** 처리 결과를 화면의 알림 영역에 표시합니다. */
 function message(text, isError = false) {
@@ -41,10 +42,10 @@ async function request(path, options = {}) {
 }
 
 /** 각 변경 요청에 현재 세션의 CSRF 토큰을 사용합니다. */
-async function post(path, body, formEncoded = false) {
+async function post(path, body, formEncoded = false, method = 'POST') {
   const csrf = await request('/api/admin/csrf');
   return request(path, {
-    method: 'POST',
+    method,
     headers: { [csrf.headerName]: csrf.token, 'Content-Type': formEncoded ? 'application/x-www-form-urlencoded' : 'application/json' },
     body: formEncoded ? new URLSearchParams(body) : JSON.stringify(body),
   });
@@ -76,7 +77,7 @@ function onSubmit(id, action) {
   const form = byId(id);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!form.reportValidity() || busy) return;
+    if (!form.reportValidity()) return;
     const data = new FormData(form);
     perform(() => action(data, form));
   });
@@ -124,7 +125,7 @@ async function loadCatalog() {
   fillOptions('work-authors', catalog.authors, (item) => item.name);
   fillOptions('work-genres', catalog.genres, (item) => item.name);
   fillOptions('work-categories', catalog.categories, (item) => item.name);
-  for (const id of ['status-work', 'chapter-work']) {
+  for (const id of ['status-work', 'chapter-work', 'wiki-work']) {
     fillOptions(id, catalog.works, (item) => `${item.title} (${item.slug})`, true);
   }
   const rows = catalog.works.map((work) => {
@@ -277,6 +278,97 @@ onSubmit('account-form', async (data, form) => {
   form.reset();
   message('관리자 계정을 추가했습니다.');
 });
+
+/** 선택 작품의 URL을 관리자 목록에서 가져옵니다. */
+function wikiPath() {
+  const work = catalog.works.find((item) => String(item.id) === byId('wiki-work').value);
+  if (!work) throw new Error('설정집을 편집할 작품을 선택하십시오.');
+  return `/api/admin/works/${encodeURIComponent(work.slug)}/wiki`;
+}
+
+/** 현재 작품의 공개 회차와 항목만 선택할 수 있게 표시합니다. */
+function wikiOptions(id, items, describe) {
+  const select = byId(id);
+  select.replaceChildren(new Option('선택하십시오.', ''));
+  for (const item of items) select.add(new Option(describe(item), item.id));
+}
+
+/** 저장값을 입력 칸에 옮기되 본문은 HTML로 해석하지 않습니다. */
+function editWiki(formId, item) {
+  const form = byId(formId);
+  for (const control of form.elements) {
+    if (control.name && Object.hasOwn(item, control.name)) control.value = item[control.name] ?? '';
+  }
+  form.querySelector('input:not([type="hidden"]),select').focus();
+}
+
+/** 항목 삭제 시 연결 관계도 함께 제거되므로 확인 후 요청합니다. */
+function wikiRow(item, description, resource, formId) {
+  const row = document.createElement('div');
+  row.className = 'wiki-row';
+  const title = document.createElement('span');
+  title.textContent = description;
+  const edit = document.createElement('button');
+  edit.type = 'button'; edit.className = 'secondary'; edit.textContent = '수정';
+  edit.addEventListener('click', () => editWiki(formId, item));
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'secondary'; remove.textContent = '삭제';
+  remove.addEventListener('click', () => {
+    const prompt = resource === 'entries' ? '이 항목과 연결된 관계를 삭제하시겠습니까?' : '이 관계를 삭제하시겠습니까?';
+    if (!window.confirm(prompt)) return;
+    perform(async () => {
+      await post(`${wikiPath()}/${resource}/${encodeURIComponent(item.id)}`, {}, false, 'DELETE');
+      await loadWiki();
+    });
+  });
+  row.append(title, edit, remove);
+  return row;
+}
+
+/** 작품을 바꾸거나 저장하면 서버의 최신 설정집으로 편집 화면을 갱신합니다. */
+async function loadWiki() {
+  byId('wiki-editor').hidden = true;
+  byId('wiki-entry-form').reset();
+  byId('wiki-relation-form').reset();
+  if (!byId('wiki-work').value) { wiki = undefined; return; }
+  wiki = await request(wikiPath());
+  for (const id of ['wiki-entry-chapter', 'wiki-relation-chapter']) {
+    wikiOptions(id, wiki.chapters, (item) => `${item.number}화 · ${item.title}`);
+  }
+  for (const id of ['wiki-relation-from', 'wiki-relation-to']) wikiOptions(id, wiki.entries, (item) => item.name);
+  const types = { CHARACTER: '인물', WORLD: '세계관', ITEM: '아이템', CONCEPT: '개념' };
+  byId('wiki-entry-list').replaceChildren(...wiki.entries.map((item) => wikiRow(item,
+    `${item.name} · ${types[item.type]} · ${item.revealChapterNumber}화`, 'entries', 'wiki-entry-form')));
+  const names = new Map(wiki.entries.map((item) => [item.id, item.name]));
+  byId('wiki-relation-list').replaceChildren(...wiki.relations.map((item) => wikiRow(item,
+    `${names.get(item.fromEntryId)} → ${names.get(item.toEntryId)} · ${item.label} · ${item.revealChapterNumber}화`,
+    'relations', 'wiki-relation-form')));
+  byId('wiki-editor').hidden = false;
+}
+
+onSubmit('wiki-entry-form', async (data) => {
+  const id = data.get('id');
+  await post(`${wikiPath()}/entries${id ? `/${encodeURIComponent(id)}` : ''}`, {
+    chapterId: data.get('chapterId'), type: data.get('type'), name: data.get('name').trim(),
+    subtype: optionalText(data.get('subtype')), tagline: optionalText(data.get('tagline')),
+    summary: data.get('summary').trim(), body: data.get('body').trim(),
+  }, false, id ? 'PUT' : 'POST');
+  await loadWiki();
+});
+
+onSubmit('wiki-relation-form', async (data) => {
+  const id = data.get('id');
+  await post(`${wikiPath()}/relations${id ? `/${encodeURIComponent(id)}` : ''}`, {
+    fromEntryId: data.get('fromEntryId'), toEntryId: data.get('toEntryId'),
+    chapterId: data.get('chapterId'), label: data.get('label').trim(),
+  }, false, id ? 'PUT' : 'POST');
+  await loadWiki();
+});
+
+byId('wiki-work').addEventListener('change', () => perform(loadWiki));
+for (const id of ['wiki-entry-form', 'wiki-relation-form']) {
+  byId(id).addEventListener('reset', () => { byId(id).elements.namedItem('id').value = ''; });
+}
 
 byId('add-work-chapter').addEventListener('click', () => addChapter(byId('work-chapters'), true));
 byId('refresh').addEventListener('click', () => perform(async () => {

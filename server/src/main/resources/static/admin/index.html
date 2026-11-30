@@ -26,7 +26,7 @@
     </section>
     <div id="workspace" hidden>
       <nav aria-label="관리 메뉴">
-        <a href="#metadata">기본 정보</a><a href="#registration">작품 등록</a><a href="#existing">등록한 작품</a><a href="#chapters">회차 추가</a><a href="#accounts">계정</a>
+        <a href="#metadata">기본 정보</a><a href="#registration">작품 등록</a><a href="#existing">등록한 작품</a><a href="#chapters">회차 추가</a><a href="#wiki">설정집</a><a href="#accounts">계정</a>
       </nav>
       <section id="metadata">
         <h2>저자·장르·카테고리 등록</h2>
@@ -97,6 +97,40 @@
           <div id="single-chapter"></div>
           <button type="submit">회차 등록</button>
         </form>
+      </section>
+      <section id="wiki">
+        <h2>작품 설정집</h2>
+        <label for="wiki-work">작품</label><select id="wiki-work"></select>
+        <div id="wiki-editor" hidden>
+          <p>항목과 관계의 공개 회차는 이미 공개된 회차에서 선택합니다. 독자의 읽은 범위 안에 들어오는 정보만 앱에 표시됩니다.</p>
+          <h3>항목</h3>
+          <div id="wiki-entry-list" class="wiki-list"></div>
+          <form id="wiki-entry-form">
+            <input name="id" type="hidden">
+            <div class="grid">
+              <div><label for="wiki-entry-name">이름</label><input id="wiki-entry-name" name="name" maxlength="100" required></div>
+              <div><label for="wiki-entry-type">유형</label><select id="wiki-entry-type" name="type"><option value="CHARACTER">인물</option><option value="WORLD">세계관</option><option value="ITEM">아이템</option><option value="CONCEPT">개념</option></select></div>
+              <div><label for="wiki-entry-subtype">세부 분류</label><input id="wiki-entry-subtype" name="subtype" maxlength="30"></div>
+              <div><label for="wiki-entry-tagline">한 줄 별칭</label><input id="wiki-entry-tagline" name="tagline" maxlength="100"></div>
+              <div class="wide"><label for="wiki-entry-summary">목록 요약</label><textarea id="wiki-entry-summary" name="summary" maxlength="200" rows="2" required></textarea></div>
+              <div class="wide"><label for="wiki-entry-body">설명</label><textarea id="wiki-entry-body" name="body" maxlength="10000" rows="5" required></textarea></div>
+              <div><label for="wiki-entry-chapter">공개 회차</label><select id="wiki-entry-chapter" name="chapterId" required></select></div>
+            </div>
+            <div class="wiki-actions"><button type="submit">항목 저장</button><button type="reset" class="secondary">새 항목 입력</button></div>
+          </form>
+          <h3 class="wiki-relations-heading">관계</h3>
+          <div id="wiki-relation-list" class="wiki-list"></div>
+          <form id="wiki-relation-form">
+            <input name="id" type="hidden">
+            <div class="grid">
+              <div><label for="wiki-relation-from">시작 항목</label><select id="wiki-relation-from" name="fromEntryId" required></select></div>
+              <div><label for="wiki-relation-to">대상 항목</label><select id="wiki-relation-to" name="toEntryId" required></select></div>
+              <div><label for="wiki-relation-label">관계 설명</label><input id="wiki-relation-label" name="label" maxlength="100" required></div>
+              <div><label for="wiki-relation-chapter">관계 공개 회차</label><select id="wiki-relation-chapter" name="chapterId" required></select></div>
+            </div>
+            <div class="wiki-actions"><button type="submit">관계 저장</button><button type="reset" class="secondary">새 관계 입력</button></div>
+          </form>
+        </div>
       </section>
       <section id="accounts">
         <h2>관리자 계정 추가</h2>
