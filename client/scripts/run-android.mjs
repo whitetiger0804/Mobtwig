@@ -1,15 +1,21 @@
-// #region Android 개발 앱 실행
+// #region Android 개발 앱 실행·APK 빌드
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const sourceRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const args = process.argv.slice(2);
+const buildApk = args.includes('--apk');
 let projectRoot = sourceRoot;
-const env = { ...process.env };
+let env = { ...process.env };
+
+if (buildApk && (args.includes('--help') || args.includes('-h'))) {
+  console.log('npm run build:apk: 기기 연결 없이 ARM64 Release APK를 dist/mobtwig-release.apk에 생성합니다.');
+  process.exit(0);
+}
 
 // Expo와 같은 환경 파일 우선순위로 API 주소를 읽습니다.
 // 도움말에서는 기기를 선택하거나 연결을 변경하지 않습니다.
@@ -18,13 +24,16 @@ if (!args.includes('--help') && !args.includes('-h')) {
   const { parseProjectEnv } = expoRequire('@expo/env');
   const variantIndex = args.findIndex(arg => arg === '--variant' || arg.startsWith('--variant='));
   const variant = variantIndex < 0 ? 'debug' : args[variantIndex].split('=')[1] ?? args[variantIndex + 1];
-  const mode = ['debug', 'debugoptimized'].includes(variant?.toLowerCase()) ? 'development' : 'production';
+  const mode = !buildApk && ['debug', 'debugoptimized'].includes(variant?.toLowerCase()) ? 'development' : 'production';
   const { env: fileEnv } = parseProjectEnv(sourceRoot, { mode, systemEnv: env });
+  if (buildApk) {
+    env = { ...fileEnv, ...env, NODE_ENV: 'production' };
+  }
   const apiUrl = env.EXPO_PUBLIC_API_URL ?? fileEnv.EXPO_PUBLIC_API_URL;
   const url = apiUrl ? new URL(apiUrl) : undefined;
 
   // 실제 서버와 LAN 주소는 직접 접속하므로 휴대폰의 루프백 주소만 연결합니다.
-  if (url && ['http:', 'https:'].includes(url.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+  if (!buildApk && url && ['http:', 'https:'].includes(url.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     // 설치된 Expo CLI의 기기 선택과 SDK 탐색을 재사용합니다.
     const { resolveDeviceAsync } = expoRequire('@expo/cli/build/src/run/android/resolveDevice');
     const { getServer } = expoRequire('@expo/cli/build/src/start/platforms/android/adb');
@@ -65,16 +74,39 @@ if (process.platform === 'win32') {
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--preserve-symlinks', '--preserve-symlinks-main'].filter(Boolean).join(' ');
 }
 
-const child = spawn(process.execPath, [join(projectRoot, 'node_modules/expo/bin/cli'), 'run:android', ...args], {
-  cwd: projectRoot,
-  stdio: 'inherit',
-  env,
-});
-child.on('error', error => {
-  console.error(`Android 개발 앱을 실행하지 못했습니다: ${error.message}`);
-  process.exitCode = 1;
-});
-child.on('exit', (code, signal) => {
-  process.exitCode = code ?? (signal === 'SIGINT' ? 0 : 1);
-});
+if (buildApk) {
+  const expoRequire = createRequire(join(sourceRoot, 'node_modules/expo/package.json'));
+  const spawnAsync = expoRequire('@expo/spawn-async');
+  const expoCli = join(projectRoot, 'node_modules/expo/bin/cli');
+  console.log(`[APK] API: ${env.EXPO_PUBLIC_API_URL}`);
+  await spawnAsync(process.execPath, [expoCli, 'prebuild', '--platform', 'android', '--no-clean', '--no-install', '--skip-dependency-update', 'react,react-native'], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env,
+  });
+  const androidRoot = join(projectRoot, 'android');
+  // Expo의 run:android는 설치 기기를 요구하므로 APK 생성은 Gradle의 빌드 작업만 실행합니다.
+  await spawnAsync(join(androidRoot, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew'), [
+    'app:assembleRelease', '--build-cache', '--console=plain',
+    '-PreactNativeArchitectures=arm64-v8a',
+    ...(process.platform === 'win32' ? ['-Pexpo.android.cmakeObjectPathMax=240'] : []),
+  ], { cwd: androidRoot, stdio: 'inherit', env });
+  const output = join(sourceRoot, 'dist', 'mobtwig-release.apk');
+  mkdirSync(dirname(output), { recursive: true });
+  copyFileSync(join(androidRoot, 'app/build/outputs/apk/release/app-release.apk'), output);
+  console.log(`[APK] 생성했습니다: ${output}`);
+} else {
+  const child = spawn(process.execPath, [join(projectRoot, 'node_modules/expo/bin/cli'), 'run:android', ...args], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env,
+  });
+  child.on('error', error => {
+    console.error(`Android 개발 앱을 실행하지 못했습니다: ${error.message}`);
+    process.exitCode = 1;
+  });
+  child.on('exit', (code, signal) => {
+    process.exitCode = code ?? (signal === 'SIGINT' ? 0 : 1);
+  });
+}
 // #endregion
