@@ -1280,82 +1280,8 @@ export function ImageFullScreen() {
 }
 // #endregion
 
-// #region 세계관 화면
-/**
- * 세계관 화면의 제목과 요약·용어 전환을 표시합니다.
- *
- * @param props - 현재 선택한 세계관 화면입니다.
- * @returns 뒤로 가기와 두 화면 전환을 포함한 헤더입니다.
- */
-function WorldHeader({ terms = false }: {
-  /** 용어 화면 선택 여부입니다. 생략하면 요약 화면이 선택됩니다. */
-  terms?: boolean;
-}) {
-  const app = useApp();
-  return (
-    <View style={styles.worldHeader}>
-      <IconButton icon="back" label="세계관에서 돌아가기" onPress={app.back} />
-      <Text style={[s.subtitle, styles.worldTitle]}>세계관</Text>
-      <View style={styles.worldTabs}>
-        <Pressable accessibilityRole="tab" accessibilityState={{ selected: !terms }} onPress={() => app.navigate({ ...app.baseRoute, screen: 'world' }, false, true)} style={[styles.worldTab, !terms && styles.worldTabSelected]}><Text style={[s.text, styles.worldTabLabel, !terms && styles.worldSelectedText]}>요약</Text></Pressable>
-        <Pressable accessibilityRole="tab" accessibilityState={{ selected: terms }} onPress={() => app.navigate({ ...app.baseRoute, screen: 'worldTerms' }, false, true)} style={[styles.worldTab, terms && styles.worldTabSelected]}><Text style={[s.text, styles.worldTabLabel, terms && styles.worldSelectedText]}>용어</Text></Pressable>
-      </View>
-    </View>
-  );
-}
-
-/**
- * 관계도 시안의 작품 정보 영역, 분류 범례와 관계도 공간을 표시합니다.
- *
- * @remarks
- * 표지·작품·읽은 범위·관계도 내용은 생성하지 않습니다. 작품과 관계도에는
- * {@link EmptyState}를 배치하며 범례만 정적 화면 요소로 유지합니다.
- *
- * @returns 요약 탭이 선택된 세계관 화면입니다.
- */
-export function WorldScreen() {
-  const app = useApp();
-  return (
-    <View style={styles.world}>
-      <WorldHeader />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.worldBody}>
-        <View style={styles.workIdentity}><View style={styles.workCover}><EmptyState compact title="—" style={styles.thumbnailEmpty} /></View><EmptyState compact title="작품 정보가 없습니다." style={styles.workIdentityEmpty} /><View style={styles.readScope}><Icon name="lock" size={12} color={colors.muted} /><Text style={[s.muted, styles.scopeLabel]}>읽은 범위</Text></View></View>
-        <Text style={[s.subtitle, styles.relationTitle]}>전체 관계도</Text>
-        <View style={styles.legend}>{([['인물', '#45714A'], ['사물', '#9A784F'], ['장소', '#8B9054'], ['고유 설정', '#668995']] as const).map(([label, color]) => <View key={label} style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color }]} /><Text style={[s.muted, styles.legendLabel]}>{label}</Text></View>)}</View>
-        <View style={styles.relationMap}><EmptyState title="표시할 관계가 없습니다." /></View>
-      </ScrollView>
-      <View style={styles.worldFooter}><Action label="본문으로 돌아가기" onPress={app.back} style={styles.returnButton} /></View>
-    </View>
-  );
-}
-
-/**
- * 세계관 시안의 용어 탭과 고유 용어 목록 공간을 표시합니다.
- *
- * @remarks
- * 작품 제목·용어 개수·이름·정의·연결을 만들지 않고 {@link EmptyState}를 표시합니다.
- * 요약 탭과 본문으로 돌아가는 화면 이동만 제공합니다.
- *
- * @returns 용어 탭이 선택된 세계관 화면입니다.
- */
-export function WorldTermsScreen() {
-  const app = useApp();
-  return (
-    <View style={styles.world}>
-      <WorldHeader terms />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.termsBody}>
-        <EmptyState compact title="작품 정보가 없습니다." style={styles.termsWork} />
-        <Text style={[s.subtitle, styles.termsTitle]}>고유 용어</Text>
-        <View style={styles.termList}><EmptyState title="표시할 고유 용어가 없습니다." /></View>
-      </ScrollView>
-      <View style={styles.worldFooter}><Action label="본문으로 돌아가기" onPress={app.back} style={styles.returnButton} /></View>
-    </View>
-  );
-}
-// #endregion
-
 // #region 독서 화면 스타일
-/** 독서·미디어·세계관 시안의 헤더, 빈 본문 공간과 하단 도구 배치를 정의합니다. */
+/** 독서·미디어 시안의 헤더, 본문 공간과 하단 도구 배치를 정의합니다. */
 const styles = StyleSheet.create({
   reader: { flex: 1, backgroundColor: '#F7F8F2' },
   readerHeader: { height: 72, paddingHorizontal: 16, gap: 8, flexDirection: 'row', alignItems: 'center' },
@@ -1420,31 +1346,6 @@ const styles = StyleSheet.create({
   imageClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#365044', alignItems: 'center', justifyContent: 'center' },
   fullImageArea: { height: 262, marginTop: 98, justifyContent: 'center' },
   fullCaption: { paddingHorizontal: 24, alignItems: 'flex-start', minHeight: 100, marginTop: 36 },
-  world: { flex: 1, backgroundColor: '#FFFFFF' },
-  worldHeader: { minHeight: 72, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 20 },
-  worldTitle: { flex: 1, fontSize: 20, marginLeft: 13 },
-  worldTabs: { width: 129, height: 38, padding: 4, borderRadius: 20, backgroundColor: '#F2F6ED', flexDirection: 'row' },
-  worldTab: { flex: 1, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  worldTabSelected: { backgroundColor: '#FFFFFF' },
-  worldTabLabel: { fontSize: 12, color: '#625D50' },
-  worldSelectedText: { color: colors.green, fontWeight: '700' },
-  worldBody: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: 18 },
-  workIdentity: { minHeight: 110, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: '#E3E8DC', paddingHorizontal: 4, gap: 16 },
-  workCover: { width: 44, height: 66, borderRadius: 5, backgroundColor: '#F2F6ED', justifyContent: 'center' },
-  workIdentityEmpty: { flex: 1, minHeight: 72, padding: 0, alignItems: 'flex-start', gap: 6 },
-  readScope: { alignSelf: 'flex-start', marginTop: 32, minHeight: 26, borderRadius: 13, backgroundColor: '#F2F6ED', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 4 },
-  scopeLabel: { fontSize: 10 },
-  relationTitle: { marginTop: 25, marginHorizontal: 4, fontSize: 18 },
-  legend: { flexDirection: 'row', gap: 15, marginHorizontal: 4, marginTop: 12, marginBottom: 16 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendDot: { width: 7, height: 7, borderRadius: 4 },
-  legendLabel: { fontSize: 10 },
-  relationMap: { flex: 1, minHeight: 360, borderRadius: 20, backgroundColor: '#F2F6ED', justifyContent: 'center' },
-  worldFooter: { paddingHorizontal: 24, paddingBottom: 16, paddingTop: 12, backgroundColor: '#FFFFFF' },
-  returnButton: { minHeight: 48, borderRadius: 26 },
-  termsBody: { flexGrow: 1, paddingHorizontal: 24 },
-  termsWork: { minHeight: 64, padding: 0, flexDirection: 'row', justifyContent: 'flex-start', gap: 10 },
-  termsTitle: { fontSize: 20, marginTop: 10 },
-  termList: { flex: 1, minHeight: 360, justifyContent: 'center' },
+
 });
 // #endregion

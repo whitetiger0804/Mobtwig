@@ -40,7 +40,7 @@ public class MemberWebSecurity {
         return http.securityMatcher("/api/auth/**", "/api/members/**")
                 .cors(configuration -> configuration.configurationSource(cors))
                 .authorizeHttpRequests(auth -> auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/api/auth/csrf", "/api/auth/signup", "/api/auth/terms", "/api/auth/login").permitAll()
+                        .requestMatchers("/api/auth/csrf", "/api/auth/signup", "/api/auth/terms", "/api/auth/login", "/api/auth/password-reset").permitAll()
                         .anyRequest().authenticated())
                 // 허용 origin의 영역 오류도 읽을 수 있게 CORS 뒤·CSRF 앞에서 검사합니다.
                 .addFilterBefore(new AuthScopeGuard(AuthCookies.MEMBER, cookies), CsrfFilter.class)

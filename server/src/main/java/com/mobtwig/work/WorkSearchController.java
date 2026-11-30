@@ -26,7 +26,7 @@ public class WorkSearchController {
 
     /**
      * 검색어·콘텐츠 종류·선택 장르에 맞는 공개 작품을 반환합니다.
-     * @param parameters 검색어 query와 선택적인 종류 kind·장르 genre입니다. 각 값은 한 번만 지정합니다.
+     * @param parameters 검색어·종류·장르와 카테고리·가격·정렬·발행일 조건입니다.
      * @return 검색 결과이며 결과가 없으면 빈 목록입니다.
      * @throws ResponseStatusException 검색 조건이 중복되거나 올바르지 않으면 발생합니다.
      */
@@ -38,6 +38,13 @@ public class WorkSearchController {
         if (queries == null || queries.size() != 1 || kinds != null && kinds.size() != 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어·종류는 각각 한 번만 지정하십시오.");
         }
-        return search.search(queries.getFirst(), kinds == null ? "all" : kinds.getFirst(), genres == null ? null : genres.getFirst());
+        return search.search(queries.getFirst(), kinds == null ? "all" : kinds.getFirst(),
+                genres == null ? null : genres.getFirst(), WorkSearchOptions.parse(parameters));
+    }
+
+    /** @return 검색 설정에서 선택할 실제 카테고리입니다. */
+    @GetMapping("/works/search-filters")
+    public WorkSearchService.Filters filters() {
+        return search.filters();
     }
 }

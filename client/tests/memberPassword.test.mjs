@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { createMemberSessionClient } from '../src/memberSession.ts';
 import { PasswordChangeProblem, parsePasswordChangeProblem, validatePasswordChange } from '../src/memberPassword.ts';
+import { accountErrors, withdrawMember } from '../src/memberAccount.ts';
+import { defaultWorkSearchOptions } from '../src/workSearch.ts';
 
 const identity = { id: '42', email: 'member@example.test', nickname: '회원', createdAt: '2026-11-01T00:00:00Z' };
 const input = { currentPassword: 'original123', newPassword: ' next-pass456 ', newPasswordConfirmation: ' next-pass456 ' };
@@ -32,7 +34,7 @@ async function session(t, respond = () => new Response(null, { status: 204 })) {
     calls.push({ url, init });
     if (url.endsWith('/session')) return reader();
     if (url.endsWith('/csrf')) return json({ token: 'csrf-test', headerName: 'X-CSRF-TOKEN' });
-    if (url.endsWith('/password')) return respond(init);
+    if (url.endsWith('/password') || url.endsWith('/password-reset') || url.endsWith('/api/members/account')) return respond(init);
     return json({ private: true });
   });
   t.after(() => client.dispose()); await client.refresh();
@@ -105,7 +107,7 @@ test('다른 기기에서 폐기되어 첫 CSRF 조회가 401이면 POST 전에 
 });
 
 // 실제 화면 함수와 AppProvider를 실행하고, publish 중 동기 렌더/정리를 강제해 가장 빠른 unmount 순서도 검사합니다.
-function screenHarness(client) {
+function screenHarness(client, initialScreen = 'password') {
   const ts = createRequire(import.meta.url)('typescript');
   const extract = (file, name) => {
     const source = ts.createSourceFile(file, readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -134,15 +136,15 @@ function screenHarness(client) {
     useEffect: effect, useLayoutEffect: effect, useCallback: fn => fn,
     useMemberAuth: () => ({ client, state: auth }), useApp: () => app,
     AppContext: { Provider: 'Provider' }, BackHandler: { addEventListener: () => ({ remove() {} }) }, overlays: new Set(['share']),
-    validatePasswordChange, PasswordChangeProblem, styles: {}, s: {}, colors: {},
+    validatePasswordChange, PasswordChangeProblem, accountErrors, withdrawMember, defaultWorkSearchOptions, styles: {}, s: {}, colors: {},
   };
-  for (const name of ['View', 'Text', 'Action', 'ScrollView', 'AccountField', 'Image', 'Icon', 'Pressable']) sandbox[name] = name;
-  const source = extract('appState.tsx', 'AppProvider') + '\n' + extract('AccountScreens.tsx', 'PasswordScreen') + '\n' + extract('AccountScreens.tsx', 'LoginScreen');
+  for (const name of ['View', 'Text', 'Action', 'ScrollView', 'AccountField', 'Image', 'Icon', 'Pressable', 'SignupFieldError']) sandbox[name] = name;
+  const source = extract('appState.tsx', 'AppProvider') + '\n' + ['PasswordScreen', 'PasswordRecoveryScreen', 'WithdrawScreen', 'LoginScreen'].map(name => extract('AccountScreens.tsx', name)).join('\n');
   runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, sandbox);
   const render = () => {
     for (let turn = 0; turn < 15; turn++) {
       provider.cursor = 0; provider.dirty = false; active = provider;
-      const result = sandbox.exports.AppProvider({ initialRoute: { screen: 'password' }, initialReadingPreferences: {}, initialLibraryTab: 'book', children: null });
+      const result = sandbox.exports.AppProvider({ initialRoute: { screen: initialScreen }, initialReadingPreferences: {}, initialLibraryTab: 'book', children: null });
       app = result.props.value;
       provider.effects.splice(0).forEach(run => run());
       if (provider.dirty) continue;
@@ -151,7 +153,8 @@ function screenHarness(client) {
         screen.cells = []; screen.effects = []; screen.mounted = true; mountedScreen = app.route.screen;
       }
       screen.cursor = 0; screen.dirty = false; active = screen;
-      tree = mountedScreen === 'password' ? sandbox.exports.PasswordScreen() : mountedScreen === 'login' ? sandbox.exports.LoginScreen() : null;
+      tree = mountedScreen === 'password' ? sandbox.exports.PasswordScreen() : mountedScreen === 'passwordRecovery' ? sandbox.exports.PasswordRecoveryScreen()
+        : mountedScreen === 'withdraw' ? sandbox.exports.WithdrawScreen() : mountedScreen === 'login' ? sandbox.exports.LoginScreen() : null;
       screen.effects.splice(0).forEach(run => run());
       if (!screen.dirty) return;
     }
@@ -190,4 +193,22 @@ test('필드 오류는 비밀번호 화면에 표시하고 실패를 성공 안�
   ui.find('Action', '비밀번호 변경').props.onPress(); await ui.flush();
   assert.equal(ui.route.screen, 'password'); assert.equal(ui.find('AccountField', '현재 비밀번호').props.error, '현재 비밀번호를 확인해 주세요.');
   assert.equal(ui.find('Action', '비밀번호 변경').props.disabled, false);
+});
+
+test('복구·탈퇴 성공의 인증 세대 변경이 화면을 해제해도 로그인으로 이동합니다.', async t => {
+  for (const initialScreen of ['passwordRecovery', 'withdraw']) {
+    const { client, calls } = await session(t); const ui = screenHarness(client, initialScreen); t.after(ui.dispose);
+    const fields = initialScreen === 'passwordRecovery'
+      ? [['이메일', identity.email], ['새 비밀번호', input.newPassword], ['새 비밀번호 확인', input.newPasswordConfirmation]]
+      : [['현재 비밀번호', input.currentPassword]];
+    for (const [label, value] of fields) { ui.find('AccountField', label).props.onChangeText(value); ui.render(); }
+    const submit = initialScreen === 'passwordRecovery' ? ui.find('Action', '비밀번호 변경')
+      : ui.nodes().find(node => node.type === 'Pressable' && node.props.children?.props?.children === '탈퇴하기');
+    submit.props.onPress(); await ui.flush();
+    assert.equal(client.getSnapshot().status, 'anonymous'); assert.equal(client.getSnapshot().member, null);
+    assert.equal(ui.route.screen, 'login'); assert.equal(ui.route.passwordChanged, undefined);
+    assert.equal(ui.find('AccountField', '이메일').props.value, initialScreen === 'passwordRecovery' ? identity.email : '');
+    assert.equal(ui.find('AccountField', '비밀번호').props.value, ''); assert.equal(ui.ignored, 0);
+    assert.equal(calls.filter(call => call.init.method === (initialScreen === 'passwordRecovery' ? 'POST' : 'DELETE')).length, 1);
+  }
 });

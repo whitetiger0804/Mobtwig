@@ -78,6 +78,15 @@ export interface MemberSessionClient {
   logout(): Promise<void>;
   /** 모든 회원 세션 종료를 확인하고 재로그인에 사용할 이메일만 반환합니다. */
   changePassword(input: PasswordChangeInput): Promise<string>;
+  /** 서버에서 완료된 비밀번호 복구·탈퇴 후 이전 회원 요청과 메모리 상태를 정리합니다. */
+  completeAccountChange(): void;
+  /**
+   * 가입 이메일에 해당하는 비밀번호를 변경합니다.
+   * @param email - 가입 이메일입니다.
+   * @param password - 새 비밀번호입니다.
+   * @param passwordConfirmation - 새 비밀번호 확인입니다.
+   */
+  resetPassword(email: string, password: string, passwordConfirmation: string): Promise<void>;
   /**
    * 소유자 ID를 클라이언트에서 대체하지 않는 회원 전용 경로를 요청합니다.
    * @param path - 같은 서버의 `/api/members/` 하위 상대 경로입니다.
@@ -325,6 +334,30 @@ export function createMemberSessionClient(apiUrl: string, requester: typeof fetc
           forget('error', '비밀번호 변경 완료를 확인하지 못했습니다. 다시 로그인해 확인해 주세요.');
         }
         throw error;
+      } finally { busy = false; }
+    },
+    completeAccountChange() {
+      assertCurrent(generation);
+      forget('anonymous');
+    },
+    async resetPassword(email, password, passwordConfirmation) {
+      if (busy) throw new Error('인증 요청을 처리하고 있습니다.');
+      const epoch = generation;
+      assertCurrent(epoch);
+      busy = true;
+      try {
+        const token = await csrf(epoch);
+        await consumeRequest('/api/auth/password-reset', epoch, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+          body: JSON.stringify({ email, password, passwordConfirmation }),
+        }, async response => {
+          if (response.status === 204) return;
+          const body: unknown = await response.json().catch(() => null);
+          const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+            && /^[A-Z_]{1,40}$/.test(body.code) ? body.code : null;
+          throw new MemberRequestError(response.status, code);
+        });
       } finally { busy = false; }
     },
     async request(path, init = {}) {

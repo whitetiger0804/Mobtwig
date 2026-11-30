@@ -47,6 +47,19 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+/** 작품 예시에 실제로 있는 카테고리를 첫 등장 순서대로 검색 선택지로 만듭니다. */
+function searchCategories(works) {
+  return [...new Set(works.map(work => work.category))].map((name, index) => ({ id: String(index + 1), name }));
+}
+
+/** 검색 발행일의 형식과 실제 날짜를 검증합니다. 생략은 기간 제한 없음입니다. */
+function validSearchDate(value) {
+  if (value === null) return true;
+  const date = new Date(`${value}T00:00:00Z`);
+  return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) && !value.startsWith('0000-')
+    && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 // #endregion
 
 // #region 간이 서버
@@ -135,6 +148,16 @@ export async function createMockServer({
       return;
     }
 
+    if (pathname === '/works/search-filters') {
+      try {
+        const works = JSON.parse(await readFile(worksPath, 'utf8'));
+        sendJson(response, 200, { categories: searchCategories(works) });
+      } catch {
+        sendJson(response, 500, { error: '검색 카테고리를 읽지 못했습니다.' });
+      }
+      return;
+    }
+
     if (pathname === '/works') {
       const queries = url.searchParams.getAll('query');
       const kinds = url.searchParams.getAll('kind');
@@ -148,13 +171,35 @@ export async function createMockServer({
         return;
       }
       const kind = kinds.length === 0 ? 'all' : kinds[0];
+      const categoryId = url.searchParams.get('categoryId');
+      const price = url.searchParams.get('price') ?? 'all';
+      const sort = url.searchParams.get('sort') ?? 'latest';
+      const publishedFrom = url.searchParams.get('publishedFrom');
+      const publishedTo = url.searchParams.get('publishedTo');
+      if (['categoryId', 'price', 'sort', 'publishedFrom', 'publishedTo'].some(name => url.searchParams.getAll(name).length > 1)
+        || (categoryId !== null && (!/^[1-9][0-9]{0,18}$/.test(categoryId) || BigInt(categoryId) > 9223372036854775807n))
+        || !['all', 'free', 'paid'].includes(price) || !['latest', 'popular', 'rating'].includes(sort)
+        || !validSearchDate(publishedFrom) || !validSearchDate(publishedTo)
+        || (publishedFrom !== null && publishedTo !== null && publishedFrom > publishedTo)) {
+        sendJson(response, 400, { error: '카테고리·가격·정렬·발행일 검색 조건이 올바르지 않습니다.' });
+        return;
+      }
       try {
         const works = JSON.parse(await readFile(worksPath, 'utf8'));
+        const categories = searchCategories(works);
         const workGenres = genre === null ? null : JSON.parse(await readFile(workGenresPath, 'utf8'));
         const matches = works.filter(work => (kind === 'all' || work.kind === kind)
           && (genre === null || workGenres[work.id]?.includes(genre))
+          && (categoryId === null || categories.find(category => category.id === categoryId)?.name === work.category)
+          && (publishedFrom === null || (work.publishedAt != null && work.publishedAt >= publishedFrom))
+          && (publishedTo === null || (work.publishedAt != null && work.publishedAt <= publishedTo))
+          // 상품 미설정은 실제 서버와 동일하게 무료입니다. 예시에 상품을 넣으면 공개 시각까지 검사합니다.
+          && (price === 'all' || (price === 'paid') === (work.products ?? []).some(product => product.price > 0
+            && (product.chapterId == null || (product.publishedAt != null && new Date(product.publishedAt).getTime() <= Date.now()))))
           && [work.title, work.author, work.publisher].some(value => value.toLowerCase().includes(query.toLowerCase())))
-          .sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
+          .sort((left, right) => (sort === 'popular' ? (right.statistics?.wishlists ?? 0) - (left.statistics?.wishlists ?? 0) : 0)
+            || (sort !== 'latest' ? (right.statistics?.rating ?? 0) - (left.statistics?.rating ?? 0) : 0)
+            || (right.publishedAt ?? '').localeCompare(left.publishedAt ?? ''))
           .map(({ id, title, imageUrl, kind }) => ({ id, title, imageUrl, kind }));
         sendJson(response, 200, matches);
       } catch {

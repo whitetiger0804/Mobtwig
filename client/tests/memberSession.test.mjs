@@ -12,6 +12,42 @@ const b = { id: '2', email: 'b@example.test', nickname: '다른 회원', created
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
+test('이메일 비밀번호 재설정은 CSRF와 입력만 보내고 실패를 성공으로 처리하지 않습니다.', async t => {
+  const calls = [];
+  let result = new Response(null, { status: 204 });
+  const client = createMemberSessionClient('https://api.example.test', async (url, init) => {
+    calls.push({ url, init });
+    return url.endsWith('/csrf') ? json({ token: 'account-csrf', headerName: 'X-CSRF-TOKEN' }) : result;
+  });
+  t.after(() => client.dispose());
+  await client.resetPassword('a@example.test', 'newPassword123', 'newPassword123');
+  assert.equal(calls.at(-1).url, 'https://api.example.test/api/auth/password-reset');
+  assert.equal(calls.at(-1).init.headers['X-CSRF-TOKEN'], 'account-csrf');
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { email: 'a@example.test', password: 'newPassword123', passwordConfirmation: 'newPassword123' });
+  result = json({ code: 'INVALID_PASSWORD' }, 400);
+  await assert.rejects(client.resetPassword('a@example.test', 'short', 'short'), error => error instanceof MemberRequestError && error.code === 'INVALID_PASSWORD');
+});
+
+test('계정 변경 완료는 기존 회원 정보와 진행 중인 회원 요청을 폐기합니다.', async t => {
+  const pending = deferred(); let memberSignal;
+  const client = createMemberSessionClient('https://api.example.test', async (url, init) => {
+    if (url.endsWith('/session')) return json(a);
+    memberSignal = init.signal; return pending.promise;
+  });
+  t.after(() => client.dispose());
+  await client.refresh();
+  const generation = client.getSnapshot().generation;
+  const request = client.request('/api/members/works');
+  const rejected = assert.rejects(request, { name: 'AbortError' });
+  client.completeAccountChange();
+  assert.equal(memberSignal.aborted, true);
+  assert.equal(client.getSnapshot().status, 'anonymous');
+  assert.equal(client.getSnapshot().member, null);
+  assert.equal(client.getSnapshot().generation, generation + 1);
+  pending.resolve(json({ private: '이전 회원 정보' }));
+  await rejected;
+});
+
 test('회원 PNG는 쿠키를 포함하여 Blob으로 받고 JSON 파서를 호출하지 않습니다.', async t => {
   const calls = [];
   const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });

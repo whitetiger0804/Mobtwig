@@ -11,6 +11,7 @@ import { adjacentMagazinePage, fetchMagazinePage, magazineArticle, startMagazine
 import { highlightPieces, isTextBoundary } from '../src/highlights.ts';
 import { parseChapterText } from '../src/chapterText.ts';
 import { readingFontNames, readingFonts } from '../src/readingFonts.ts';
+import { defaultWorkSearchOptions } from '../src/workSearch.ts';
 import { buildPageTops, classifyPageTouch, pageOf, pageTop, turnPage } from '../src/readerPages.ts';
 
 const hash = 'a'.repeat(64);
@@ -92,7 +93,7 @@ function navigationHarness(route, preferences, auth) {
   const cells = [], effects = [], subscriptions = [];
   let cursor = 0, dirty = true, value;
   const unchanged = (previous, next) => previous && next && next.length === previous.length && next.every((item, i) => Object.is(item, previous[i]));
-  const context = { exports: {}, AppContext: { Provider: 'AppProvider' }, useMemberAuth: () => ({ state: auth }),
+  const context = { exports: {}, AppContext: { Provider: 'AppProvider' }, useMemberAuth: () => ({ state: auth }), defaultWorkSearchOptions,
     require: module => { assert.equal(module, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; },
     useState: initial => {
       const index = cursor++; cells[index] ??= { value: typeof initial === 'function' ? initial() : initial };

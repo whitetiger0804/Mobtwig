@@ -6,6 +6,7 @@ import { saveReadingPreferences, type ReadingPreferences } from './readingPrefer
 import { saveLibraryTab, type LibraryTab } from './libraryPreferences';
 import { BackHandler } from 'react-native';
 import type { ReadingPosition } from './readingProgress';
+import { defaultWorkSearchOptions, type WorkSearchOptions } from './workSearch';
 // #endregion
 
 // #region 화면 이동 타입
@@ -37,7 +38,7 @@ export type Screen =
   | 'home' | 'search' | 'detail' | 'reader' | 'media' | 'world' | 'worldTerms' | 'imageFull'
   | 'library' | 'records' | 'recent' | 'community' | 'communityBoard' | 'post' | 'writePost'
   | 'reviews' | 'reviewWrite' | 'reviewComments' | 'login' | 'signup' | 'my'
-  | 'account' | 'password' | 'withdraw' | 'readingSettings' | 'filters' | 'share'
+  | 'account' | 'password' | 'passwordRecovery' | 'withdraw' | 'readingSettings' | 'filters' | 'share'
   | 'libraryManage' | 'postMenu' | 'report' | 'commentCompose' | 'events' | 'purchaseHistory'
   | 'notifications' | 'webFallback' | 'favorites' | 'linkError';
 
@@ -140,6 +141,12 @@ export interface AppContextValue {
   setLibraryTab: (tab: LibraryTab) => Promise<void>;
   /** 현재 앱 실행 중 검색 화면에 표시할 최근 검색어입니다. */
   searchHistory: string[];
+  /** 검색 설정에서 적용한 현재 실행 중의 검색 조건입니다. */
+  searchFilters: WorkSearchOptions;
+  /** 적용 버튼으로 확정한 검색 조건을 갱신합니다.
+   * @param options - 카테고리·가격·정렬·출간일 조건입니다.
+   */
+  setSearchFilters: (options: WorkSearchOptions) => void;
   /** 검색어를 최근 검색 기록 맨 앞에 추가하고 중복을 정리합니다.
    * @param query - 검색 화면에서 공백과 빈 값을 정리한 검색어입니다.
    */
@@ -220,6 +227,7 @@ export function AppProvider({ children, initialRoute, initialReadingPreferences,
   const [readingPreferences, updateReadingPreferences] = useState(initialReadingPreferences);
   const [libraryTab, updateLibraryTab] = useState(initialLibraryTab);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  const [searchFilters, setSearchFilters] = useState(defaultWorkSearchOptions);
   const baseRoute = stack[stack.length - 1];
   const { state: auth } = useMemberAuth();
   const previousGeneration = useRef(auth.generation);
@@ -340,7 +348,7 @@ export function AppProvider({ children, initialRoute, initialReadingPreferences,
   }, [back, overlay, stack.length, baseRoute.screen]);
 
   return (
-    <AppContext.Provider value={{ route: overlay ?? baseRoute, baseRoute, overlay, readingPreferences, setReadingPreferences, libraryTab, setLibraryTab, searchHistory, addSearchHistory, removeSearchHistory, clearSearchHistory, navigate, returnToCommunityBoard, registerBackHandler, back }}>
+    <AppContext.Provider value={{ route: overlay ?? baseRoute, baseRoute, overlay, readingPreferences, setReadingPreferences, libraryTab, setLibraryTab, searchHistory, searchFilters, setSearchFilters, addSearchHistory, removeSearchHistory, clearSearchHistory, navigate, returnToCommunityBoard, registerBackHandler, back }}>
       {children}
     </AppContext.Provider>
   );

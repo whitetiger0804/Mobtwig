@@ -78,6 +78,8 @@ class WorkSearchApiTest {
                 INSERT INTO book_genre(book_id,genre_id) VALUES
                 (-96001,-96201),(-96001,-96203),(-96003,-96201),(-96003,-96202),(-96004,-96201),(-96005,-96204)
                 """);
+        jdbc.update("INSERT INTO category(id,name,display_order) VALUES(96801,'검색검증 과학',20),(96802,'검색검증 문학',10)");
+        jdbc.update("INSERT INTO book_category(book_id,category_id) VALUES(-96001,96801),(-96001,96802),(-96003,96802),(-96004,96801)");
     }
 
     @AfterEach
@@ -85,11 +87,15 @@ class WorkSearchApiTest {
         String database = jdbc.queryForObject("SELECT DATABASE()", String.class);
         assertTrue(database != null && (database.equals("mobtwig_ci") || database.matches("[A-Za-z0-9_]+_test")));
         jdbc.update("DELETE FROM book_stat_daily WHERE book_id IN (" + BOOK_IDS + ")");
+        jdbc.update("DELETE FROM purchase_product WHERE book_id IN (" + BOOK_IDS + ")");
+        jdbc.update("DELETE FROM chapter WHERE book_id IN (" + BOOK_IDS + ")");
         jdbc.update("DELETE FROM book_author WHERE book_id IN (" + BOOK_IDS + ")");
         jdbc.update("DELETE FROM book_genre WHERE book_id IN (" + BOOK_IDS + ")");
+        jdbc.update("DELETE FROM book_category WHERE book_id IN (" + BOOK_IDS + ")");
         jdbc.update("DELETE FROM book WHERE id IN (" + BOOK_IDS + ")");
         jdbc.update("DELETE FROM author WHERE id IN (-96101,-96102)");
         jdbc.update("DELETE FROM genre WHERE id IN (-96201,-96202,-96203,-96204)");
+        jdbc.update("DELETE FROM category WHERE id IN (96801,96802)");
     }
 
     @Test
@@ -165,6 +171,79 @@ class WorkSearchApiTest {
     void ordersEqualPublicationDatesByDescendingDatabaseId() throws Exception {
         jdbc.update("UPDATE book SET published_date='2026-01-01' WHERE id IN (-96001,-96002,-96003)");
         assertEquals(List.of("search-science", "search-magazine", "search-novel"), ids(results(search("과학", "all"))));
+    }
+
+    @Test
+    void returnsDatabaseCategoriesInDisplayOrderWithStringIdentifiers() throws Exception {
+        var response = get("/works/search-filters");
+        assertEquals(200, response.statusCode(), response.body());
+        var categories = mapper.readTree(response.body()).path("categories").valueStream()
+                .filter(category -> List.of("96801", "96802").contains(category.path("id").asString())).toList();
+        assertEquals(List.of("96802", "96801"), categories.stream().map(category -> category.path("id").asString()).toList());
+        assertEquals(List.of("검색검증 문학", "검색검증 과학"), categories.stream().map(category -> category.path("name").asString()).toList());
+        assertTrue(categories.stream().allMatch(category -> category.path("id").isString()));
+    }
+
+    @Test
+    void combinesCategoryDatesKindAndGenreAndIncludesBothDateBoundaries() throws Exception {
+        String path = "/works?query=" + encode("과학") + "&categoryId=96802&genre=" + encode("판타지");
+        assertEquals(List.of("search-science", "search-novel"), ids(results(get(path))));
+        assertEquals(List.of("search-novel"), ids(results(get(path + "&kind=novel"))));
+        assertEquals(List.of("search-science", "search-novel"), ids(results(get(path + "&publishedFrom=2026-01-01&publishedTo=2026-01-03"))));
+        assertEquals(List.of("search-science"), ids(results(get(path + "&publishedFrom=2026-01-03&publishedTo=2026-01-03"))));
+        assertEquals(List.of("search-novel"), ids(results(get(path + "&publishedTo=2026-01-01"))));
+        assertEquals(List.of(), ids(results(get(path + "&publishedFrom=2026-01-04"))));
+        assertEquals(List.of(), ids(results(get("/works?query=" + encode("과학") + "&categoryId=96803"))));
+        jdbc.update("UPDATE book SET published_date=NULL WHERE id=-96003");
+        assertEquals(List.of("search-science", "search-novel"), ids(results(get(path))));
+        assertEquals(List.of("search-science"), ids(results(get(path + "&publishedFrom=2026-01-01"))));
+    }
+
+    @Test
+    void classifiesOnlyPublicPaidProductsAndTreatsUnconfiguredOrZeroProductsAsFree() throws Exception {
+        jdbc.update("INSERT INTO purchase_product(book_id,price) VALUES(-96001,5000),(-96002,0)");
+        jdbc.update("""
+                INSERT INTO chapter(id,book_id,chapter_no,title,published_at) VALUES
+                (-96301,-96003,1,'무료 회차',CURRENT_TIMESTAMP - INTERVAL 1 DAY),
+                (-96302,-96003,2,'예약 유료 회차',CURRENT_TIMESTAMP + INTERVAL 1 DAY),
+                (-96303,-96003,3,'미공개 회차',NULL)
+                """);
+        jdbc.update("INSERT INTO purchase_product(book_id,chapter_id,price) VALUES(-96003,-96301,0),(-96003,-96302,100),(-96003,-96303,100)");
+        String path = "/works?query=" + encode("과학");
+        assertEquals(List.of("search-science"), ids(results(get(path + "&price=paid"))));
+        assertEquals(List.of("search-magazine", "search-novel"), ids(results(get(path + "&price=free"))));
+        assertEquals(List.of("search-literal", "search-other"), ids(results(get("/works?query=" + encode("자바") + "&price=free"))));
+        jdbc.update("UPDATE chapter SET published_at=CURRENT_TIMESTAMP - INTERVAL 1 DAY WHERE id=-96302");
+        assertEquals(List.of("search-science", "search-novel"), ids(results(get(path + "&price=paid"))));
+        assertEquals(List.of("search-magazine"), ids(results(get(path + "&price=free"))));
+        assertEquals(List.of("search-novel"), ids(results(get(path + "&price=paid&kind=novel&categoryId=96802"))));
+    }
+
+    @Test
+    void sortsByWishlistAndRatingWithoutChangingTheDefaultLatestOrder() throws Exception {
+        jdbc.update("UPDATE book SET wishlist_count=3,average_rating=3.0 WHERE id=-96001");
+        jdbc.update("UPDATE book SET wishlist_count=7,average_rating=2.0 WHERE id=-96002");
+        jdbc.update("UPDATE book SET wishlist_count=3,average_rating=5.0 WHERE id=-96003");
+        String path = "/works?query=" + encode("과학");
+        assertEquals(List.of("search-science", "search-magazine", "search-novel"), ids(results(get(path))));
+        assertEquals(ids(results(get(path))), ids(results(get(path + "&sort=latest"))));
+        assertEquals(List.of("search-magazine", "search-novel", "search-science"), ids(results(get(path + "&sort=popular"))));
+        assertEquals(List.of("search-novel", "search-science", "search-magazine"), ids(results(get(path + "&sort=rating"))));
+        jdbc.update("UPDATE book SET average_rating=5.0,published_date='2026-01-01' WHERE id IN (-96001,-96002,-96003)");
+        assertEquals(List.of("search-science", "search-magazine", "search-novel"), ids(results(get(path + "&sort=rating"))));
+    }
+
+    @Test
+    void rejectsInvalidOrRepeatedAdditionalConditions() throws Exception {
+        for (String condition : List.of("categoryId=", "categoryId=-1", "categoryId=0", "categoryId=abc",
+                "categoryId=9999999999999999999", "price=", "price=unknown", "sort=", "sort=oldest",
+                "publishedFrom=", "publishedFrom=0000-01-01", "publishedFrom=2026-02-30", "publishedTo=2026-2-01",
+                "publishedFrom=2026-10-01&publishedTo=2026-01-01", "categoryId=1&categoryId=1",
+                "price=all&price=paid", "sort=latest&sort=popular", "publishedFrom=2026-01-01&publishedFrom=2026-01-01",
+                "publishedTo=2026-01-01&publishedTo=2026-01-01")) {
+            assertEquals(400, get("/works?query=a&" + condition).statusCode(), condition);
+        }
+        assertEquals(200, get("/works?query=a&publishedFrom=2024-02-29&publishedTo=2024-02-29").statusCode());
     }
 
     @Test

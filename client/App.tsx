@@ -16,10 +16,11 @@ import { loadLibraryTab, type LibraryTab } from './src/libraryPreferences';
 import { ServerConnectionProvider } from './src/serverConnection';
 import { Action, colors, Icon, IconButton, ModalPanel, s, Title } from './src/ui';
 import { DetailScreen, FallbackScreen, FiltersScreen, HomeScreen, LibraryManageScreen, LibraryScreen, RecentScreen, RecordsScreen, SearchScreen, ShareScreen } from './src/CatalogScreens';
-import { AccountScreen, FavoritesScreen, LoginScreen, MyScreen, PasswordScreen, PurchaseHistoryScreen, ReadingSettingsScreen, SignupScreen, WithdrawScreen } from './src/AccountScreens';
+import { AccountScreen, FavoritesScreen, LoginScreen, MyScreen, PasswordScreen, PasswordRecoveryScreen, PurchaseHistoryScreen, ReadingSettingsScreen, SignupScreen, WithdrawScreen } from './src/AccountScreens';
 import { CommentComposeScreen, CommunityBoardScreen, CommunityScreen, PostMenuScreen, PostScreen, ReportScreen, WritePostScreen } from './src/CommunityScreens';
 import { ReviewCommentsScreen, ReviewsScreen, ReviewWriteScreen } from './src/ReviewScreens';
-import { ImageFullScreen, ReadingScreen, WorldScreen, WorldTermsScreen } from './src/ReadingScreens';
+import { ImageFullScreen, ReadingScreen } from './src/ReadingScreens';
+import { WorldScreen, WorldTermsScreen } from './src/WorldScreens';
 import { NotificationsScreen } from './src/NotificationScreens';
 import { WorkLinkProvider, useWorkLink } from './src/WorkLinkProvider';
 // #endregion
@@ -47,7 +48,7 @@ const titles: Record<Screen, string> = {
   community: '커뮤니티', communityBoard: '게시판', post: '게시글', writePost: '글쓰기',
   reviews: '독자 리뷰', reviewWrite: '리뷰 쓰기', reviewComments: '댓글',
   login: '로그인', signup: '회원가입', my: '마이', account: '계정 설정',
-  password: '비밀번호 변경', withdraw: '회원 탈퇴', readingSettings: '읽기 설정', purchaseHistory: '구매 내역', favorites: '즐겨찾기',
+  password: '비밀번호 변경', passwordRecovery: '비밀번호 찾기', withdraw: '회원 탈퇴', readingSettings: '읽기 설정', purchaseHistory: '구매 내역', favorites: '즐겨찾기',
   filters: '검색 설정', share: '공유', libraryManage: '서재 관리',
   postMenu: '게시글 메뉴', report: '게시글 신고', commentCompose: '댓글 작성',
   events: '이벤트', notifications: '알림', webFallback: '공유 작품',
@@ -101,6 +102,7 @@ function Content({ route }: {
     case 'favorites': return <FavoritesScreen />;
     case 'account': return <AccountScreen />;
     case 'password': return <PasswordScreen />;
+    case 'passwordRecovery': return <PasswordRecoveryScreen />;
     case 'withdraw': return <WithdrawScreen />;
     case 'readingSettings': return <ReadingSettingsScreen />;
     case 'share': return <ShareScreen />;
@@ -135,8 +137,8 @@ function Shell() {
   const ownHeader = ['reader', 'media', 'world', 'worldTerms', 'imageFull', 'webFallback'].includes(route.screen);
   const branded = route.screen === 'home' || route.screen === 'community';
   const showBottomNav = ['home', 'search', 'library', 'detail', 'records', 'recent', 'my', 'community', 'events', 'notifications'].includes(route.screen);
-  const ownScroll = ['reader', 'media', 'world', 'worldTerms', 'imageFull', 'search', 'library', 'community', 'communityBoard', 'post', 'writePost', 'report', 'reviews', 'reviewWrite', 'reviewComments', 'login', 'signup', 'password'].includes(route.screen);
-  const centeredTitle = ['signup', 'account', 'password', 'share', 'records', 'report', 'reviewWrite', 'reviewComments', 'writePost'].includes(route.screen);
+  const ownScroll = ['reader', 'media', 'world', 'worldTerms', 'imageFull', 'search', 'library', 'community', 'communityBoard', 'post', 'writePost', 'report', 'reviews', 'reviewWrite', 'reviewComments', 'login', 'signup', 'password', 'passwordRecovery'].includes(route.screen);
+  const centeredTitle = ['signup', 'account', 'password', 'passwordRecovery', 'share', 'records', 'report', 'reviewWrite', 'reviewComments', 'writePost'].includes(route.screen);
   const hideTitle = route.screen === 'login' || route.screen === 'detail';
   const routeKey = [route.screen, route.kind, route.mode, route.boardId, route.postId, route.communityCreate, route.communityMine, route.workId, route.reviewId, route.chapterId, route.resumeRevision,
     route.resumePosition?.contentVersion, route.resumePosition?.contentHash, route.resumePosition?.offset,

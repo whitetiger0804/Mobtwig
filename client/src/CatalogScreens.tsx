@@ -19,7 +19,8 @@ import { fetchWorkDetail, type WorkDetail } from './workDetails';
 import { readMemberLibrary, type LibraryWork, type PurchaseProduct } from './purchases';
 import { useWorkProducts } from './useWorkProducts';
 import { WorkFollowActions } from './WorkFollowScreens';
-import { searchWorks, type WorkSearchResult } from './workSearch';
+import { defaultWorkSearchOptions, fetchWorkSearchCategories, searchWorks, validateWorkSearchOptions,
+  type WorkSearchCategory, type WorkSearchOptions, type WorkSearchResult } from './workSearch';
 import { Action, Chip, colors, Icon, IconButton, s, Title } from './ui';
 import { WorkReviewPreview } from './ReviewScreens';
 // #endregion
@@ -59,7 +60,7 @@ export function SearchScreen({ route }: {
   /** 생략하면 검색 전 화면, 지정하면 해당 분류의 결과 화면을 표시합니다. */
   route: Route;
 }) {
-  const { navigate, searchHistory, addSearchHistory, removeSearchHistory, clearSearchHistory } = useApp();
+  const { navigate, searchHistory, addSearchHistory, removeSearchHistory, clearSearchHistory, searchFilters } = useApp();
   const [kind, setKind] = useState(route.kind);
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
@@ -117,7 +118,7 @@ export function SearchScreen({ route }: {
     setSearchResults(null);
     setSearchError(null);
     setSearchLoading(true);
-    searchWorks(apiUrl, submittedQuery, kind, controller.signal, selectedGenre)
+    searchWorks(apiUrl, submittedQuery, kind, controller.signal, selectedGenre, searchFilters)
       .then(results => {
         if (!controller.signal.aborted) setSearchResults(results);
       })
@@ -130,7 +131,7 @@ export function SearchScreen({ route }: {
         if (!controller.signal.aborted) setSearchLoading(false);
       });
     return () => controller.abort();
-  }, [apiUrl, kind, selectedGenre, submittedQuery, searchAttempt]);
+  }, [apiUrl, kind, selectedGenre, submittedQuery, searchAttempt, searchFilters]);
 
   const openWork = (work: WorkSearchResult) => navigate({ screen: 'detail', workId: work.id });
   const searchContent = kind === undefined
@@ -228,9 +229,12 @@ export function SearchScreen({ route }: {
       </> : <>
         <ScrollView horizontal style={c.horizontalStrip} showsHorizontalScrollIndicator={false} contentContainerStyle={c.searchFilters}>
           <IconButton icon="settings" label="검색 설정" onPress={() => navigate({ screen: 'filters', kind })} />
-          {(kind === 'novel' ? ['로맨스', '판타지', '현대판타지', '로맨스판타지'] : ['카테고리', '가격', '발행일']).map(label => <Chip key={label} label={label} selected={kind === 'novel' && genre === label} onPress={() => kind === 'novel' ? setGenre(current => current === label ? undefined : label) : navigate({ screen: 'filters', kind })} />)}
+          {kind === 'novel' && ['로맨스', '판타지', '현대판타지', '로맨스판타지'].map(label => <Chip key={label} label={label} selected={genre === label} onPress={() => setGenre(current => current === label ? undefined : label)} />)}
+          <Chip label="카테고리" selected={searchFilters.categoryId !== null} onPress={() => navigate({ screen: 'filters', kind })} />
+          <Chip label={searchFilters.price === 'all' ? '가격' : searchFilters.price === 'free' ? '무료' : '유료'} selected={searchFilters.price !== 'all'} onPress={() => navigate({ screen: 'filters', kind })} />
+          <Chip label="발행일" selected={searchFilters.publishedFrom !== '' || searchFilters.publishedTo !== ''} onPress={() => navigate({ screen: 'filters', kind })} />
         </ScrollView>
-        <Title action={<Pressable accessibilityRole="button" onPress={() => navigate({ screen: 'filters', kind })} style={c.sortButton}><Text style={s.muted}>최신순</Text><View style={c.downIcon}><Icon name="next" size={12} /></View></Pressable>}>검색 결과</Title>
+        <Title action={<Pressable accessibilityRole="button" onPress={() => navigate({ screen: 'filters', kind })} style={c.sortButton}><Text style={s.muted}>{{ latest: '최신순', popular: '인기순', rating: '평점순' }[searchFilters.sort]}</Text><View style={c.downIcon}><Icon name="next" size={12} /></View></Pressable>}>검색 결과</Title>
         {searchContent}
       </>}
     </ScrollView>
@@ -239,24 +243,60 @@ export function SearchScreen({ route }: {
 }
 
 /**
- * 검색 설정 시안의 카테고리·가격·정렬 선택 행을 표시합니다.
+ * 실제 카테고리·가격·정렬·발행일 조건을 선택하여 검색에 적용합니다.
  *
  * @remarks
- * 선택은 패널 내부의 임시 UI 상태입니다. 검색 요청을 만들거나 조건을 저장하지
- * 않으며 적용 버튼은 비활성 상태로 유지합니다.
+ * 열 때 이전 적용값을 복원하고, 적용 전까지는 패널 내부의 임시 상태만 변경합니다.
+ * 초기화는 조건을 전체·최신순으로 되돌리며 적용해야 검색 결과에 반영됩니다.
  *
- * @returns 세 가지 선택 행과 비활성 적용 버튼입니다.
+ * @returns 검색 조건 선택 행과 초기화·적용 버튼입니다.
  */
 export function FiltersScreen() {
-  const [category, setCategory] = useState('문학');
-  const [price, setPrice] = useState('전체');
-  const [sort, setSort] = useState('인기순');
+  const { searchFilters, setSearchFilters, back } = useApp();
+  const [draft, setDraft] = useState<WorkSearchOptions>(() => ({ ...searchFilters }));
+  const [categories, setCategories] = useState<WorkSearchCategory[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const apiUrl = useApiUrl();
+  const dateError = validateWorkSearchOptions(draft);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setCategories(null);
+    setLoadError(null);
+    fetchWorkSearchCategories(apiUrl, controller.signal)
+      .then(values => { if (!controller.signal.aborted) setCategories(values); })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setLoadError(reason instanceof Error ? reason.message : '검색 설정을 불러오지 못했습니다.');
+      });
+    return () => controller.abort();
+  }, [apiUrl, attempt]);
+
   return <View style={c.filterSheet}>
     <Title>검색 설정</Title>
-    <View style={c.filterSection}><Text style={s.subtitle}>카테고리</Text><View style={c.filterOptions}>{['문학', '인문', '과학'].map(label => <View key={label} style={s.grow}><Chip label={label} selected={category === label} onPress={() => setCategory(label)} /></View>)}</View></View>
-    <View style={c.filterSection}><Text style={s.subtitle}>가격</Text><View style={c.filterOptions}>{['전체', '무료', '유료'].map(label => <View key={label} style={s.grow}><Chip label={label} selected={price === label} onPress={() => setPrice(label)} /></View>)}</View></View>
-    <View style={c.filterSection}><Text style={s.subtitle}>정렬</Text><View style={c.filterOptions}>{['인기순', '평점순', '최신순'].map(label => <View key={label} style={s.grow}><Chip label={label} selected={sort === label} onPress={() => setSort(label)} /></View>)}</View></View>
-    <View style={c.applyButton}><Action label="적용" style={{ height: 50 }} disabled /></View>
+    <View style={c.filterSection}>
+      <Text style={s.subtitle}>카테고리</Text>
+      {loadError !== null ? <><Text style={s.error}>{loadError}</Text><Action label="다시 불러오기" onPress={() => setAttempt(value => value + 1)} /></>
+        : categories === null ? <ActivityIndicator color={colors.green} />
+          : <View style={[c.filterOptions, c.filterCategoryOptions]}>
+              <Chip label="전체" selected={draft.categoryId === null} onPress={() => setDraft(value => ({ ...value, categoryId: null }))} />
+              {categories.map(category => <Chip key={category.id} label={category.name} selected={draft.categoryId === category.id} onPress={() => setDraft(value => ({ ...value, categoryId: category.id }))} />)}
+            </View>}
+    </View>
+    <View style={c.filterSection}><Text style={s.subtitle}>가격</Text><View style={c.filterOptions}>{([['all', '전체'], ['free', '무료'], ['paid', '유료']] as const).map(([value, label]) => <View key={value} style={s.grow}><Chip label={label} selected={draft.price === value} onPress={() => setDraft(current => ({ ...current, price: value }))} /></View>)}</View></View>
+    <View style={c.filterSection}><Text style={s.subtitle}>정렬</Text><View style={c.filterOptions}>{([['popular', '인기순'], ['rating', '평점순'], ['latest', '최신순']] as const).map(([value, label]) => <View key={value} style={s.grow}><Chip label={label} selected={draft.sort === value} onPress={() => setDraft(current => ({ ...current, sort: value }))} /></View>)}</View></View>
+    <View style={c.filterSection}>
+      <Text style={s.subtitle}>발행일</Text>
+      <View style={c.filterOptions}>
+        <View style={s.grow}><Text style={s.muted}>시작</Text><TextInput accessibilityLabel="발행일 시작" value={draft.publishedFrom} onChangeText={value => setDraft(current => ({ ...current, publishedFrom: value }))} placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} maxLength={10} autoCapitalize="none" style={c.filterDateInput} /></View>
+        <View style={s.grow}><Text style={s.muted}>종료</Text><TextInput accessibilityLabel="발행일 종료" value={draft.publishedTo} onChangeText={value => setDraft(current => ({ ...current, publishedTo: value }))} placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} maxLength={10} autoCapitalize="none" style={c.filterDateInput} /></View>
+      </View>
+      {dateError !== null && <Text style={s.error}>{dateError}</Text>}
+    </View>
+    <View style={c.applyButton}>
+      <Pressable accessibilityRole="button" style={c.filterReset} onPress={() => setDraft({ ...defaultWorkSearchOptions })}><Text style={s.muted}>초기화</Text></Pressable>
+      <Action label="적용" style={{ height: 50, flex: 1 }} disabled={categories === null || dateError !== null} onPress={() => { setSearchFilters(draft); back(); }} />
+    </View>
   </View>;
 }
 // #endregion
@@ -965,7 +1005,10 @@ const c = StyleSheet.create({
   filterSheet: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 46, gap: 26 },
   filterSection: { gap: 18 },
   filterOptions: { flexDirection: 'row', gap: 10 },
-  applyButton: { marginTop: 46 },
+  filterCategoryOptions: { flexWrap: 'wrap' },
+  filterDateInput: { minHeight: 44, color: colors.ink, borderBottomWidth: 1, borderBottomColor: colors.line, paddingVertical: 10 },
+  applyButton: { marginTop: 4, flexDirection: 'row', gap: 12 },
+  filterReset: { minHeight: 50, paddingHorizontal: 12, justifyContent: 'center' },
   detail: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 },
   detailPrimaryAction: { minHeight: 46, paddingVertical: 10, marginTop: 4 },
   detailSummary: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
