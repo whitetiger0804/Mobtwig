@@ -577,6 +577,7 @@ export async function reportCommunityPost(client: MemberSessionClient, postId: s
   const normalized = normalizeCommunityText(detail) || null;
   if (normalized !== null && !text(normalized, 500)) throw new Error('신고 상세는 500자 이내로 입력해 주십시오.');
   const value = await client.request('/api/members/community/posts/' + postId + '/reports', json('POST', { reason, detail: normalized }, signal));
-  if (!object(value) || value.reported !== true) throw invalid();
+  if (!object(value) || !id(value.id) || value.reported !== true
+      || Object.keys(value).some(key => key !== 'id' && key !== 'reported')) throw invalid();
 }
 // #endregion

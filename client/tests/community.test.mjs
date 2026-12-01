@@ -505,7 +505,7 @@ test('공감은 PUT·DELETE로 지정하고 신고는 사유와 선택 상세만
     return { id: '70', reported: true };
   } };
   assert.equal(await reportCommunityPost(client, post.id, 'SPAM', '　', signal), undefined);
-  assert.equal(await reportCommunityPost({ request: async () => ({ reported: true }) }, post.id, 'SPAM', '', signal), undefined);
+  await assert.rejects(reportCommunityPost({ request: async () => ({ reported: true }) }, post.id, 'SPAM', '', signal), /형식/);
   assert.deepEqual(await setCommunityLike({ request: async () => ({ liked: true, likeCount: 0 }) }, post.id, true, signal), { liked: true, likeCount: 0 });
   assert.equal((await readCommunityPost(base, post.id, false, signal, { request: async () => ({ ...post, liked: true }) })).liked, true);
   await assert.rejects(setCommunityLike({ request: async () => ({ liked: false, likeCount: 0 }) }, post.id, true, signal), /형식/);
