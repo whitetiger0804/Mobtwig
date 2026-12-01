@@ -3394,6 +3394,7 @@ components:
         title: {type: string}
     WikiScope:
       type: object
+      description: 현재 공개 회차에 맞춘 유효 범위입니다. 0화는 chapterId=null이며 나머지는 chapters의 ID·번호와 일치합니다. 자동 모드는 chapterNumber=readChapterNumber입니다. 수동 범위는 읽은 범위보다 넓힐 수 있으며 독서 진도를 변경하지 않습니다.
       required: [mode, chapterId, chapterNumber, readChapterNumber]
       properties:
         mode: {type: string, enum: [automatic, manual]}

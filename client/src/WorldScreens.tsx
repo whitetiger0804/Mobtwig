@@ -1,5 +1,5 @@
 // #region 의존성 가져오기
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Line, Path, Text as SvgText } from 'react-native-svg';
 import { useApp } from './appState';
@@ -28,23 +28,33 @@ function WorldPage({ terms }: { terms: boolean }) {
   const apiUrl = useApiUrl();
   const { state: auth, client } = useMemberAuth();
   const workId = app.baseRoute.workId;
-  const [data, setData] = useState<WorkWorld | null>(null);
-  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const owner = useMemo(() => ({}), [apiUrl, client, workId, auth.status, auth.generation, auth.member?.id, revision]);
+  const [result, setResult] = useState<{ owner: object; data: WorkWorld | null; error: string } | null>(null);
+  const data = result?.owner === owner ? result.data : null;
+  const error = !workId ? '작품을 선택해 주십시오.' : result?.owner === owner ? result.error : '';
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<OpenWorldEntry | null>(null);
-  const [rangeOpen, setRangeOpen] = useState(false);
+  const [selection, setSelection] = useState<{ source: WorkWorld; id: string } | null>(null);
+  const [rangeOpen, setRangeOpen] = useState<WorkWorld | null>(null);
+  const selectedEntry = data && selection?.source === data ? data.entries.find(entry => entry.id === selection.id) : null;
+  const selected = selectedEntry && isOpenWorldEntry(selectedEntry) ? selectedEntry : null;
+  const active = useRef<{ owner: object; data: WorkWorld | null; range: WorkWorld | null } | null>(null);
+  useLayoutEffect(() => {
+    active.current = { owner, data, range: rangeOpen };
+    return () => { active.current = null; };
+  }, [owner, data, rangeOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setData(null); setError(''); setSelected(null); setRangeOpen(false);
-    if (!workId) { setError('작품을 선택해 주십시오.'); return; }
+    setSelection(null); setRangeOpen(null); setQuery('');
+    if (!workId) return;
     if (auth.status === 'checking') return;
     void fetchWorkWorld(apiUrl, client, workId, auth.status === 'authenticated', controller.signal)
-      .then(result => { if (!controller.signal.aborted) setData(result); })
-      .catch(failure => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '세계관을 불러오지 못했습니다.'); });
+      .then(data => { if (!controller.signal.aborted && active.current?.owner === owner) setResult({ owner, data, error: '' }); })
+      .catch(failure => { if (!controller.signal.aborted && active.current?.owner === owner) setResult({ owner, data: null,
+        error: failure instanceof Error ? failure.message : '세계관을 불러오지 못했습니다.' }); });
     return () => controller.abort();
-  }, [apiUrl, client, workId, auth.status, auth.generation, revision]);
+  }, [owner]);
 
   const entries = data?.entries.filter(entry => query.trim() === '' || isOpenWorldEntry(entry)
     && (entry.name + ' ' + entry.summary).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
@@ -66,7 +76,7 @@ function WorldPage({ terms }: { terms: boolean }) {
             {!!data.work.imageUrl && <Image source={{ uri: new URL(data.work.imageUrl, apiUrl + '/').href }} style={styles.cover} />}
             <Text style={[s.subtitle, styles.workTitle]}>{data.work.title}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="세계관 공개 범위 변경" style={styles.scope}
-              onPress={() => auth.status === 'authenticated' ? setRangeOpen(true) : app.navigate({ screen: 'login' })}>
+              onPress={() => auth.status === 'authenticated' ? setRangeOpen(data) : app.navigate({ screen: 'login' })}>
               <Icon name="lock" size={13} color={colors.green} />
               <Text style={styles.scopeText}>{data.scope.mode === 'automatic' ? '읽은 범위' : '직접 설정'} · {data.scope.chapterNumber}화</Text>
             </Pressable>
@@ -75,22 +85,25 @@ function WorldPage({ terms }: { terms: boolean }) {
           {terms ? <>
             <View style={styles.search}><Icon name="search" size={18} /><TextInput accessibilityLabel="세계관 용어 검색" value={query} onChangeText={setQuery} placeholder="용어 검색" placeholderTextColor={colors.muted} style={[s.text, styles.searchInput]} /></View>
             {entries.length === 0 ? <EmptyState title="표시할 고유 용어가 없습니다." /> : entries.map(entry => <Pressable key={entry.id}
-              accessibilityRole="button" disabled={!isOpenWorldEntry(entry)} onPress={() => { if (isOpenWorldEntry(entry)) setSelected(entry); }} style={styles.term}>
+              accessibilityRole="button" disabled={!isOpenWorldEntry(entry)} onPress={() => { if (isOpenWorldEntry(entry)) setSelection({ source: data, id: entry.id }); }} style={styles.term}>
               <View style={s.row}><View style={[styles.dot, { backgroundColor: entryTypes[entry.type].color }]} /><Text style={s.subtitle}>{isOpenWorldEntry(entry) ? entry.name : `${entry.revealChapterNumber}화에서 공개`}</Text>{!isOpenWorldEntry(entry) && <Icon name="lock" size={15} color={colors.muted} />}</View>
               {isOpenWorldEntry(entry) && <Text style={[s.muted, styles.summary]}>{entry.summary}</Text>}
             </Pressable>)}
           </> : <>
             <View style={styles.legend}>{Object.entries(entryTypes).map(([type, item]) => <View key={type} style={styles.legendItem}><View style={[styles.dot, { backgroundColor: item.color }]} /><Text style={styles.legendText}>{item.label}</Text></View>)}</View>
-            {data.entries.length === 0 ? <EmptyState title="표시할 세계관이 없습니다." /> : <WorldGraph data={data} onSelect={setSelected} />}
+            {data.entries.length === 0 ? <EmptyState title="표시할 세계관이 없습니다." /> : <WorldGraph data={data} onSelect={entry => setSelection({ source: data, id: entry.id })} />}
           </>}
         </>}
     </ScrollView>
     <View style={styles.footer}><Action label="본문으로 돌아가기" onPress={app.back} /></View>
-    {data && rangeOpen && <WorldRange data={data} onClose={() => setRangeOpen(false)} onSaved={next => { setData(next); setSelected(null); setRangeOpen(false); }} />}
-    <Modal visible={selected !== null} transparent animationType="none" onRequestClose={() => setSelected(null)}>
-      <View style={styles.backdrop}><Pressable accessibilityLabel="세계관 설명 닫기" onPress={() => setSelected(null)} style={StyleSheet.absoluteFill} />
+    {data && rangeOpen === data && auth.status === 'authenticated' && <WorldRange data={data} onClose={() => setRangeOpen(null)} onSaved={next => {
+      if (active.current?.owner !== owner || active.current.data !== data || active.current.range !== data) return;
+      setResult({ owner, data: next, error: '' }); setSelection(null); setRangeOpen(null);
+    }} />}
+    <Modal visible={selected !== null} transparent animationType="none" onRequestClose={() => setSelection(null)}>
+      <View style={styles.backdrop}><Pressable accessibilityLabel="세계관 설명 닫기" onPress={() => setSelection(null)} style={StyleSheet.absoluteFill} />
         <ModalPanel visible={selected !== null} style={styles.panel}>
-          <View style={s.row}><Text style={[s.title, styles.workTitle]}>{selected?.name}</Text><IconButton icon="close" label="닫기" onPress={() => setSelected(null)} /></View>
+          <View style={s.row}><Text style={[s.title, styles.workTitle]}>{selected?.name}</Text><IconButton icon="close" label="닫기" onPress={() => setSelection(null)} /></View>
           <ScrollView contentContainerStyle={styles.entryBody}>
             {!!selected?.tagline && <Text style={[s.muted, styles.summary]}>{selected.tagline}</Text>}
             <Text style={s.subtitle}>{selected?.summary}</Text><Text style={[s.text, styles.definition]}>{selected?.body}</Text>
@@ -134,29 +147,40 @@ function WorldGraph({ data, onSelect }: { data: WorkWorld; onSelect: (entry: Ope
 
 /** 공개 회차를 선택하고 읽은 범위보다 넓힐 때만 스포일러 동의를 받습니다. */
 function WorldRange({ data, onClose, onSaved }: { data: WorkWorld; onClose: () => void; onSaved: (value: WorkWorld) => void }) {
-  const { client } = useMemberAuth();
+  const { client, state: auth } = useMemberAuth();
+  const pending = useRef<AbortController | null>(null);
+  const active = useRef(false);
   const [chapterId, setChapterId] = useState(data.scope.mode === 'manual' ? data.scope.chapterId : null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; pending.current?.abort(); pending.current = null; };
+  }, [client, auth.generation, data]);
   const spoiler = chapterId !== null && (data.chapters.find(chapter => chapter.id === chapterId)?.number ?? 0) > data.scope.readChapterNumber;
   async function save() {
+    if (!active.current || pending.current || client.getSnapshot().generation !== auth.generation || spoiler && !confirmed
+        || chapterId !== null && !data.chapters.some(chapter => chapter.id === chapterId)) return;
+    const controller = new AbortController(); pending.current = controller;
+    const current = () => active.current && pending.current === controller && !controller.signal.aborted && client.getSnapshot().generation === auth.generation;
     setBusy(true); setError('');
-    try { onSaved(await setWorldRange(client, data.work.id, chapterId)); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : '공개 범위를 변경하지 못했습니다.'); }
-    finally { setBusy(false); }
+    try { const next = await setWorldRange(client, data.work.id, chapterId, controller.signal); if (current()) onSaved(next); }
+    catch (failure) { if (current()) setError(failure instanceof Error ? failure.message : '공개 범위를 변경하지 못했습니다.'); }
+    finally { if (current()) setBusy(false); if (pending.current === controller) pending.current = null; }
   }
-  return <Modal transparent animationType="none" onRequestClose={onClose}>
-    <View style={styles.backdrop}><Pressable accessibilityLabel="공개 범위 닫기" onPress={onClose} style={StyleSheet.absoluteFill} />
+  const close = () => { if (!pending.current) onClose(); };
+  return <Modal transparent animationType="none" onRequestClose={close}>
+    <View style={styles.backdrop}><Pressable accessibilityLabel="공개 범위 닫기" disabled={busy} onPress={close} style={StyleSheet.absoluteFill} />
       <ModalPanel visible style={styles.panel}>
-        <View style={s.row}><Text style={[s.subtitle, styles.workTitle]}>공개 범위</Text><IconButton icon="close" label="닫기" onPress={onClose} /></View>
+        <View style={s.row}><Text style={[s.subtitle, styles.workTitle]}>공개 범위</Text><IconButton icon="close" label="닫기" disabled={busy} onPress={close} /></View>
         <ScrollView style={styles.chapterList}>
           {[{ id: null, title: '읽은 범위에 맞춤' }, ...data.chapters.map(chapter => ({ id: chapter.id, title: `${chapter.number}화 · ${chapter.title}` }))].map(item => <Pressable key={item.id ?? 'automatic'} accessibilityRole="radio" accessibilityState={{ checked: chapterId === item.id }} disabled={busy}
             onPress={() => { setChapterId(item.id); setConfirmed(false); }} style={styles.chapter}>
             <Text style={[s.text, styles.workTitle, chapterId === item.id && styles.selectedText]}>{item.title}</Text>{chapterId === item.id && <Icon name="check" color={colors.green} size={18} />}
           </Pressable>)}
         </ScrollView>
-        {spoiler && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed }} onPress={() => setConfirmed(value => !value)} style={styles.consent}>
+        {spoiler && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed }} disabled={busy} onPress={() => setConfirmed(value => !value)} style={styles.consent}>
           <View style={[styles.checkbox, confirmed && styles.checkboxSelected]}>{confirmed && <Icon name="check" color={colors.green} size={14} />}</View>
           <Text style={[s.text, styles.workTitle]}>선택한 회차까지 스포일러를 포함해 표시합니다.</Text>
         </Pressable>}
