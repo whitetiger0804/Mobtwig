@@ -78,17 +78,20 @@ function requestError(failure: unknown) {
 }
 
 /** 중복 제출과 화면을 떠난 뒤의 응답 반영을 방지합니다. */
-function useAction() {
+function useAction(scopeKey = '') {
   const { state, client } = useMemberAuth();
   const pending = useRef<AbortController | null>(null);
+  const active = useRef({ client, generation: state.generation, scopeKey });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useLayoutEffect(() => {
+    active.current = { client, generation: state.generation, scopeKey };
     setBusy(false); setError('');
     return () => { pending.current?.abort(); pending.current = null; };
-  }, [client, state.generation]);
+  }, [client, state.generation, scopeKey]);
   async function run<T>(request: (signal: AbortSignal) => Promise<T>, done: (value: T) => void) {
-    if (pending.current || client.getSnapshot().generation !== state.generation) return;
+    if (pending.current || client.getSnapshot().generation !== state.generation || active.current.client !== client
+        || active.current.generation !== state.generation || active.current.scopeKey !== scopeKey) return;
     const controller = new AbortController();
     pending.current = controller; setBusy(true); setError('');
     const current = () => pending.current === controller && !controller.signal.aborted && client.getSnapshot().generation === state.generation;
@@ -831,24 +834,59 @@ export function PostMenuScreen() {
   </View>;
 }
 
-/** 신고 사유와 선택 입력을 전송한 뒤 게시글로 돌아옵니다. */
+/** 대상을 확인하고 비공개 신고를 접수하며 성공을 확인한 뒤 이전 화면으로 돌아갑니다. */
 export function ReportScreen() {
   const app = useApp();
-  const { state, client } = useMemberAuth();
-  const action = useAction();
+  const connection = useConnection();
+  const { state, client } = connection;
+  const postId = app.route.postId ?? app.baseRoute.postId;
+  const action = useAction(postId);
   const [reason, setReason] = useState<CommunityReportReason | null>(null);
   const [detail, setDetail] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const completed = useRef(false);
+  const target = useQuery(`${connection.key}:${postId}:report-target`, !!connection.reader && !!postId,
+    signal => readCommunityPost(connection.apiUrl, postId!, false, signal, connection.reader));
+  useLayoutEffect(() => { setReason(null); setDetail(''); setSubmitted(false); completed.current = false; }, [client, state.generation, postId]);
+  const detailLength = [...normalizeCommunityText(detail)].length;
+  const post = target.data;
+  function submit() {
+    if (!reason || !postId || !post || target.busy || target.error || post.mine || post.reported || completed.current || detailLength > 500) return;
+    void action.run(signal => reportCommunityPost(client, postId, reason, detail, signal), () => {
+      completed.current = true; setReason(null); setDetail(''); setSubmitted(true);
+    });
+  }
   if (state.status !== 'authenticated') return <LoginRequired />;
+  if (submitted) return <View style={styles.problem}>
+    <Text accessibilityRole="alert" style={styles.heading}>신고 접수를 확인했습니다.</Text>
+    <Text style={styles.bodyText}>신고 사유와 추가 내용은 다른 회원에게 공개되지 않습니다. 신고 접수만으로 게시글이 자동으로 비공개되지는 않습니다.</Text>
+    <Action label="이전 화면으로" onPress={() => app.back()} />
+  </View>;
   return <View style={styles.screen}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.reportContent}>
+    <QueryStatus busy={target.busy && !post} error={!postId ? '신고할 게시글을 선택해 주세요.' : target.error} retry={target.retry} />
+    {post && <>
+    <Text style={styles.fieldLabel}>신고 대상</Text>
+    <Text style={styles.meta}>{post.boardName} · 게시글 {post.id} · 작성자 {post.nickname}</Text>
+    <Text style={styles.heading}>{post.locked ? '스포일러로 가려진 게시글' : post.title}</Text>
+    <Text style={styles.meta}>신고 사유와 추가 내용은 다른 회원에게 공개되지 않습니다. 같은 글을 다시 신고하면 최초 접수 내용이 유지됩니다. 신고 접수만으로 글이 자동으로 비공개되지는 않습니다.</Text>
+    {post.mine ? <Text accessibilityRole="alert" style={s.error}>본인의 게시글은 신고할 수 없습니다.</Text>
+      : post.reported ? <Text accessibilityRole="alert" style={styles.bodyText}>이미 신고한 게시글입니다. 최초 접수 내용이 유지됩니다.</Text> : <>
     <Text style={styles.heading}>신고 사유를 선택해 주세요</Text>
     <View accessibilityRole="radiogroup" style={styles.reportOptions}>{reasons.map(([value, label]) => <Pressable key={value} accessibilityRole="radio"
       accessibilityState={{ checked: reason === value }} disabled={action.busy} style={styles.reportOption} onPress={() => setReason(value)}>
       <View style={[styles.radio, reason === value && styles.radioSelected]} /><Text style={styles.bodyText}>{label}</Text></Pressable>)}</View>
     <Text style={styles.fieldLabel}>추가 내용 · 선택 사항</Text><TextInput accessibilityLabel="신고 추가 내용" value={detail} onChangeText={setDetail}
-      editable={!action.busy} multiline maxLength={500} placeholder="추가 내용을 입력해 주세요." style={styles.detailsInput} />
+      editable={!action.busy} multiline placeholder="추가 내용을 입력해 주세요." style={styles.detailsInput} />
+    <Text accessibilityLabel="신고 추가 내용 글자 수" style={styles.meta}>{detailLength.toLocaleString('ko-KR')} / 500 · 양끝 공백 제외</Text>
+    {detailLength > 500 && <Text accessibilityRole="alert" style={s.error}>추가 내용은 500자 이내로 입력해 주세요. 입력은 유지됩니다.</Text>}
     {!!action.error && <Text accessibilityRole="alert" style={s.error}>{action.error}</Text>}
-  </ScrollView><View style={styles.submitFooter}><Action label="신고하기" style={styles.submitAction} disabled={action.busy || !reason || !app.baseRoute.postId}
-    onPress={() => void action.run(signal => reportCommunityPost(client, app.baseRoute.postId!, reason!, normalizeCommunityText(detail), signal), () => app.back())} /></View></View>;
+    </>}
+    </>}
+  </ScrollView><View style={styles.submitFooter}>
+    {post && (post.mine || post.reported) ? <Action label="이전 화면으로" onPress={() => app.back()} />
+      : <Action label={action.busy ? '신고 접수 중…' : '신고하기'} style={styles.submitAction}
+        disabled={action.busy || !reason || !postId || !post || target.busy || !!target.error || detailLength > 500} onPress={submit} />}
+  </View></View>;
 }
 // #endregion
 
