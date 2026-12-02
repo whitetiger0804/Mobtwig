@@ -31,6 +31,7 @@
     "start:test": "node scripts/start-expo.mjs --server-selection",
     "mock": "node ../server/mock/index.mjs",
     "android": "node scripts/run-android.mjs",
+    "build:apk": "node scripts/run-android.mjs --apk",
     "android:go": "node scripts/start-expo.mjs --go --android",
     "ios": "expo run:ios",
     "ios:go": "node scripts/start-expo.mjs --go --ios",
