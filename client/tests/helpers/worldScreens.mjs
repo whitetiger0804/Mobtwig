@@ -17,10 +17,12 @@ export const gate = () => { let resolve, reject; const promise = new Promise((ye
 export function worldScreen(options = {}) {
   const ts = createRequire(import.meta.url)('typescript');
   const source = ts.createSourceFile('WorldScreens.tsx', options.source ?? readFileSync(new URL('../../src/WorldScreens.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const code = ['WorldPage', 'WorldRange'].map(name => source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(source)).join('\n')
-    + '\nexport { WorldPage, WorldRange };';
+  const names = ['WorldPage', 'WorldRange', ...(options.graph ? ['WorldGraph', 'graphOffset'] : [])];
+  const code = names.map(name => source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(source)).join('\n')
+    + `\nexport { ${names.join(', ')} };`;
   const root = { cells: [], effects: [], layouts: [], mounted: true, dirty: true }, range = { cells: [], effects: [], layouts: [], mounted: false, dirty: true };
-  let active, tree, rangeProps = null, ignored = 0;
+  const graph = { cells: [], effects: [], layouts: [], mounted: false, dirty: false };
+  let active, tree, rangeProps = null, graphProps = null, ignored = 0;
   let auth = { status: 'authenticated', generation: 1, member: { id: '13' } }, client = { getSnapshot: () => auth };
   let apiUrl = 'https://api.example.test', workId = 'novel-world';
   const calls = [], navigation = [];
@@ -53,14 +55,21 @@ export function worldScreen(options = {}) {
       if (options.save) return options.save(id, chapterId, signal);
       return { ...world(chapterId === '12' ? 2 : 1, id), scope: { mode: chapterId === null ? 'automatic' : 'manual', chapterId: chapterId ?? '11', chapterNumber: chapterId === '12' ? 2 : 1, readChapterNumber: 1 } };
     },
+    PanResponder: { create: handlers => ({ panHandlers: handlers }) },
     isOpenWorldEntry, entryTypes: { CHARACTER: { color: 'green', label: '인물' }, WORLD: { color: 'blue', label: '세계관' },
       ITEM: { color: 'brown', label: '사물' }, CONCEPT: { color: 'grey', label: '고유 설정' } }, styles: {}, colors: {}, s: {}, StyleSheet: { absoluteFill: {} },
   };
-  for (const name of ['View', 'Text', 'Modal', 'Pressable', 'ScrollView', 'Icon', 'IconButton', 'Action', 'ActivityIndicator', 'ModalPanel', 'TextInput', 'Image', 'EmptyState', 'WorldGraph']) sandbox[name] = name;
+  for (const name of ['View', 'Text', 'Modal', 'Pressable', 'ScrollView', 'Icon', 'IconButton', 'Action', 'ActivityIndicator', 'ModalPanel', 'TextInput', 'Image', 'EmptyState', 'WorldGraph', 'Svg', 'SvgText', 'Line', 'Path']) sandbox[name] = name;
   runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, sandbox);
   function disposeFrame(frame) { if (!frame.mounted) return; frame.mounted = false; for (const cell of frame.cells) cell.cleanup?.(); frame.effects = []; frame.layouts = []; }
   function expand(node) {
     if (!node || typeof node !== 'object' || !node.props) return node;
+    if (options.graph && node.type === sandbox.exports.WorldGraph) {
+      graphProps = node.props;
+      if (!graph.mounted) { graph.cells = []; graph.effects = []; graph.layouts = []; graph.mounted = true; }
+      graph.cursor = 0; graph.dirty = false; active = graph;
+      return sandbox.exports.WorldGraph(node.props);
+    }
     if (node.type === sandbox.exports.WorldRange) {
       rangeProps = node.props;
       if (!range.mounted) { range.cells = []; range.effects = []; range.layouts = []; range.mounted = true; }
@@ -72,16 +81,17 @@ export function worldScreen(options = {}) {
   function render() {
     if (!root.mounted) return;
     root.cursor = 0; root.dirty = false; active = root;
-    const parent = sandbox.exports.WorldPage({ terms: true }); rangeProps = null; tree = expand(parent);
+    const parent = sandbox.exports.WorldPage({ terms: options.terms ?? true }); rangeProps = null; graphProps = null; tree = expand(parent);
     if (!rangeProps && range.mounted) disposeFrame(range);
+    if (!graphProps && graph.mounted) disposeFrame(graph);
   }
-  function commit() { for (const frame of [root, range]) if (frame.mounted) frame.layouts.splice(0).forEach(run => run());
-    for (const frame of [root, range]) if (frame.mounted) frame.effects.splice(0).forEach(run => run()); }
+  function commit() { for (const frame of [root, range, graph]) if (frame.mounted) frame.layouts.splice(0).forEach(run => run());
+    for (const frame of [root, range, graph]) if (frame.mounted) frame.effects.splice(0).forEach(run => run()); }
   function nodes(node = tree) {
     if (!node || typeof node !== 'object' || !node.props || node.type === 'Modal' && node.props.visible === false) return [];
     return [node, ...[node.props.children].flat(Infinity).filter(child => child && typeof child === 'object').flatMap(child => nodes(child))];
   }
-  async function flush() { for (let i = 0; i < 8; i++) { if (root.dirty || range.dirty || !tree) render(); commit(); await new Promise(resolve => setImmediate(resolve)); } }
+  async function flush() { for (let i = 0; i < 8; i++) { if (root.dirty || range.dirty || graph.dirty || !tree) render(); commit(); await new Promise(resolve => setImmediate(resolve)); } }
   const text = () => nodes().filter(node => node.type === 'Text').map(node => [node.props.children].flat(Infinity).join('')).join(' ');
   const find = label => nodes().find(node => node.props.label === label || node.props.accessibilityLabel === label);
   return { calls, navigation, nodes, text, find, flush, get rangeProps() { return rangeProps; }, get ignored() { return ignored; },
@@ -98,6 +108,6 @@ export function worldScreen(options = {}) {
       if (member || status) { auth = { ...auth, status: status ?? 'authenticated', member: { id: member ?? '13' }, generation: auth.generation + 1 }; client = { getSnapshot: () => auth }; }
       root.dirty = true; render(); if (effects) commit();
     },
-    unmount() { disposeFrame(range); disposeFrame(root); tree = null; rangeProps = null; },
+    unmount() { disposeFrame(graph); disposeFrame(range); disposeFrame(root); tree = null; rangeProps = null; },
   };
 }

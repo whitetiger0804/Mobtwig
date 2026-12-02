@@ -1,6 +1,6 @@
 // #region 의존성 가져오기
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Line, Path, Text as SvgText } from 'react-native-svg';
 import { useApp } from './appState';
 import { useApiUrl } from './serverConnection';
@@ -37,6 +37,7 @@ function WorldPage({ terms }: { terms: boolean }) {
   const [entryType, setEntryType] = useState<WorldEntryType | 'all'>('all');
   const [selection, setSelection] = useState<{ source: WorkWorld; id: string } | null>(null);
   const [rangeOpen, setRangeOpen] = useState<WorkWorld | null>(null);
+  const [movingGraph, setMovingGraph] = useState<WorkWorld | null>(null);
   const selectedEntry = data && selection?.source === data ? data.entries.find(entry => entry.id === selection.id) : null;
   const selected = selectedEntry && isOpenWorldEntry(selectedEntry) ? selectedEntry : null;
   const active = useRef<{ owner: object; data: WorkWorld | null; range: WorkWorld | null } | null>(null);
@@ -100,7 +101,8 @@ function WorldPage({ terms }: { terms: boolean }) {
             </Pressable>)}
           </> : <>
             <View style={styles.legend}>{Object.entries(entryTypes).map(([type, item]) => <View key={type} style={styles.legendItem}><View style={[styles.dot, { backgroundColor: item.color }]} /><Text style={styles.legendText}>{item.label}</Text></View>)}</View>
-            {data.entries.length === 0 ? <EmptyState title="표시할 세계관이 없습니다." /> : <WorldGraph data={data} onSelect={entry => setSelection({ source: data, id: entry.id })} />}
+            {data.entries.length === 0 ? <EmptyState title="표시할 세계관이 없습니다." /> : <WorldGraph data={data} moving={movingGraph === data}
+              onMovingChange={moving => setMovingGraph(moving ? data : null)} onSelect={entry => setSelection({ source: data, id: entry.id })} />}
           </>}
         </>}
     </ScrollView>
@@ -123,14 +125,64 @@ function WorldPage({ terms }: { terms: boolean }) {
   </View>;
 }
 
-/** 서버 관계만 선으로 연결하고 잠긴 노드에는 이름을 표시하지 않습니다. */
-function WorldGraph({ data, onSelect }: { data: WorkWorld; onSelect: (entry: OpenWorldEntry) => void }) {
-  const [width, setWidth] = useState(320);
-  const columns = width >= 380 ? 3 : 2;
+/** 지도 가장자리 밖으로 빈 공간을 끌어오지 않도록 이동 범위를 제한합니다. */
+function graphOffset(x: number, y: number, width: number, height: number, viewportWidth: number, viewportHeight: number) {
+  return { x: Math.max(Math.min(0, viewportWidth - width), Math.min(0, x)),
+    y: Math.max(Math.min(0, viewportHeight - height), Math.min(0, y)) };
+}
+
+/** 이동 모드에서만 지도를 조작하고, 서버가 공개한 관계만 연결합니다. */
+function WorldGraph({ data, moving, onMovingChange, onSelect }: { data: WorkWorld; moving: boolean;
+  onMovingChange: (moving: boolean) => void; onSelect: (entry: OpenWorldEntry) => void }) {
+  const [viewportWidth, setViewportWidth] = useState(320);
+  const width = Math.max(viewportWidth, 540);
+  const columns = 3;
   const cell = width / columns;
   const height = Math.ceil(data.entries.length / columns) * 120 + 28;
+  const viewportHeight = Math.min(height, 320);
+  const [offset, setOffset] = useState<{ source: WorkWorld; x: number; y: number } | null>(null);
+  const point = offset?.source === data ? graphOffset(offset.x, offset.y, width, height, viewportWidth, viewportHeight) : { x: 0, y: 0 };
+  const owner = useMemo(() => ({}), [data, moving, viewportWidth]);
+  const active = useRef<object | null>(null);
+  const current = useRef(point);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    active.current = owner;
+    return () => { active.current = null; start.current = null; };
+  }, [owner]);
+  useLayoutEffect(() => { current.current = point; }, [point.x, point.y, owner]);
+  function move(x: number, y: number) {
+    if (!moving || active.current !== owner) return;
+    const next = graphOffset(x, y, width, height, viewportWidth, viewportHeight);
+    setOffset({ source: data, ...next });
+  }
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: (_event, gesture) => moving && active.current === owner && gesture.numberActiveTouches === 1,
+    onMoveShouldSetPanResponder: (_event, gesture) => moving && active.current === owner && gesture.numberActiveTouches === 1
+      && Math.hypot(gesture.dx, gesture.dy) > 6,
+    onPanResponderGrant: () => { if (active.current === owner) start.current = current.current; },
+    onPanResponderMove: (_event, gesture) => { if (start.current && gesture.numberActiveTouches === 1) move(start.current.x + gesture.dx, start.current.y + gesture.dy); },
+    onPanResponderRelease: () => { if (active.current === owner) start.current = null; },
+    onPanResponderTerminate: () => { if (active.current === owner) start.current = null; },
+    onPanResponderTerminationRequest: () => active.current !== owner || start.current === null,
+    onShouldBlockNativeResponder: () => moving && active.current === owner,
+  }), [owner]);
   const positions = new Map(data.entries.map((entry, index) => [entry.id, { x: cell * (index % columns + 0.5), y: 64 + Math.floor(index / columns) * 120 }]));
-  return <View style={[styles.map, { height }]} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+  return <View style={styles.graph}>
+    <Pressable accessibilityRole="switch" accessibilityLabel="관계도 이동" accessibilityState={{ checked: moving }}
+      onPress={() => onMovingChange(!moving)} style={styles.graphMode}><Text style={s.text}>{moving ? '관계도 이동 켜짐 · 끄기' : '관계도 이동 켜기'}</Text></Pressable>
+    <Text style={s.muted}>{moving ? '지도 안은 끌어서 이동하고, 지도 밖은 화면을 스크롤합니다. 항목을 열려면 이동을 꺼 주세요.' : '화면을 위아래로 스크롤하거나 공개 항목을 선택하세요.'}</Text>
+    {moving && <View style={styles.graphControls}>
+      {([['왼쪽', 120, 0], ['오른쪽', -120, 0], ['위쪽', 0, 120], ['아래쪽', 0, -120]] as const).map(([label, x, y]) => {
+        const next = graphOffset(point.x + x, point.y + y, width, height, viewportWidth, viewportHeight);
+        const disabled = next.x === point.x && next.y === point.y;
+        return <Pressable key={label} accessibilityRole="button" accessibilityLabel={`관계도 ${label} 보기`} disabled={disabled}
+          onPress={() => move(point.x + x, point.y + y)} style={styles.graphControl}><Text style={[s.text, disabled && s.muted]}>{label}</Text></Pressable>;
+      })}
+      <Pressable accessibilityRole="button" accessibilityLabel="관계도 처음 위치" onPress={() => move(0, 0)} style={styles.graphControl}><Text style={s.text}>처음 위치</Text></Pressable>
+    </View>}
+    <View accessibilityLabel="세계관 관계도" style={[styles.map, { height: viewportHeight }]} onLayout={event => setViewportWidth(event.nativeEvent.layout.width)} {...pan.panHandlers}>
+    <View style={{ width, height, transform: [{ translateX: point.x }, { translateY: point.y }] }}>
     <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
       {data.relations.map(relation => {
         const from = positions.get(relation.fromEntryId)!; const to = positions.get(relation.toEntryId)!;
@@ -146,10 +198,18 @@ function WorldGraph({ data, onSelect }: { data: WorkWorld; onSelect: (entry: Ope
     </Svg>
     {data.entries.map(entry => {
       const point = positions.get(entry.id)!; const open = isOpenWorldEntry(entry);
-      return <Pressable key={entry.id} accessibilityRole="button" disabled={!open} onPress={() => { if (isOpenWorldEntry(entry)) onSelect(entry); }}
+      return <Pressable key={entry.id} accessibilityRole="button" disabled={moving || !open} onPress={() => { if (!moving && isOpenWorldEntry(entry)) onSelect(entry); }}
         style={[styles.node, { left: point.x - 47, top: point.y - 33, borderColor: entryTypes[entry.type].color }]}>
         {open ? <Text numberOfLines={2} style={styles.nodeLabel}>{entry.name}</Text> : <><Icon name="lock" size={16} color={colors.muted} /><Text style={styles.lockLabel}>{entry.revealChapterNumber}화 공개</Text></>}
       </Pressable>;
+    })}
+    </View></View>
+    <Text style={s.subtitle}>공개된 연결 관계</Text>
+    {data.relations.length === 0 ? <Text style={s.muted}>현재 범위에서 공개된 연결 관계가 없습니다.</Text> : data.relations.map(relation => {
+      const from = data.entries.find(entry => entry.id === relation.fromEntryId);
+      const to = data.entries.find(entry => entry.id === relation.toEntryId);
+      return from && to && isOpenWorldEntry(from) && isOpenWorldEntry(to)
+        ? <Text key={relation.id} style={s.text}>{from.name} · {relation.label} · {to.name}</Text> : null;
     })}
   </View>;
 }
@@ -220,6 +280,9 @@ const styles = StyleSheet.create({
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 15, marginBottom: 18 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, dot: { width: 7, height: 7, borderRadius: 4 },
   legendText: { fontSize: 11, color: colors.muted }, map: { borderRadius: 20, backgroundColor: '#F2F6ED', overflow: 'hidden' },
+  graph: { gap: 12 }, graphMode: { minHeight: 44, justifyContent: 'center', padding: 10, borderWidth: 1, borderColor: colors.green, borderRadius: 12 },
+  graphControls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  graphControl: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
   node: { position: 'absolute', width: 94, minHeight: 66, borderRadius: 18, borderWidth: 1.5, padding: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', gap: 4 },
   nodeLabel: { color: colors.ink, fontSize: 12, fontWeight: '600', textAlign: 'center' }, lockLabel: { color: colors.muted, fontSize: 10 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: colors.line, marginBottom: 8 },
