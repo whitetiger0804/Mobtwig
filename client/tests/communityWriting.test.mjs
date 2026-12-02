@@ -47,7 +47,6 @@ test('글자 수와 게시 입력은 양끝 공백과 첨부 표식을 제외하
   await saveLocalCommunityDraft(storage, scope, { ...input, title: ' \u0085제목\uFEFF ', body, images: [image] });
   const ui = editor(storage); t.after(ui.unmount); await ui.flush(); await ui.press('불러오기');
   assert.ok(ui.text().includes('제목 2 / 100')); assert.ok(ui.text().includes('본문 10,000 / 10,000'));
-  assert.ok(ui.text().includes('커뮤니티에 공개')); assert.ok(ui.text().includes('확인 후 누구나 내용을 볼 수 있습니다'));
   await ui.press('등록하기');
   assert.equal(ui.submissions[0].title, '제목');
   assert.equal(ui.submissions[0].body, normalizeCommunityBody('🙂'.repeat(9998) + '\n가', [image]));

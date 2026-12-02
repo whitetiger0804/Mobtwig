@@ -89,14 +89,14 @@ function useAction(scopeKey = '') {
     setBusy(false); setError('');
     return () => { pending.current?.abort(); pending.current = null; };
   }, [client, state.generation, scopeKey]);
-  async function run<T>(request: (signal: AbortSignal) => Promise<T>, done: (value: T) => void) {
+  async function run<T>(request: (signal: AbortSignal) => Promise<T>, done: (value: T) => void, showError = true) {
     if (pending.current || client.getSnapshot().generation !== state.generation || active.current.client !== client
         || active.current.generation !== state.generation || active.current.scopeKey !== scopeKey) return;
     const controller = new AbortController();
     pending.current = controller; setBusy(true); setError('');
     const current = () => pending.current === controller && !controller.signal.aborted && client.getSnapshot().generation === state.generation;
     try { const value = await request(controller.signal); if (current()) done(value); }
-    catch (failure) { if (current()) setError(requestError(failure)); }
+    catch (failure) { if (current() && showError) setError(requestError(failure)); }
     finally { if (current()) setBusy(false); if (pending.current === controller) pending.current = null; }
   }
   return { busy, error, run, clear: () => setError('') };
@@ -642,11 +642,10 @@ export function WritePostScreen({ route }: { route: Route }) {
     void action.run(async signal => {
       setDraftSaving(true); setDraftMessage('');
       try { return await saveLocalCommunityDraftSnapshot(AsyncStorage, scope, form); }
-      catch { throw new Error('임시저장하지 못했습니다. 입력 내용은 유지됩니다. 다시 시도해 주세요.'); }
       finally { if (!signal.aborted) setDraftSaving(false); }
     }, value => {
-      setLocalDraft(value); setUsedDraft(value); setSaved(true); setDraftMessage('이 기기에 임시저장했습니다.');
-    });
+      setLocalDraft(value); setUsedDraft(value); setSaved(true); setDraftMessage('임시저장 되었습니다.');
+    }, false);
   }
   function openPost(post: CommunityPost) {
     app.navigate({ screen: 'post', postId: post.id, boardId: post.boardId, mode: post.boardType }, false, true);
@@ -698,12 +697,10 @@ export function WritePostScreen({ route }: { route: Route }) {
     const expected = localDraft ?? (invalidDraftToken === null ? null : { token: invalidDraftToken });
     if (!expected) return;
     void action.run(async () => {
-      try {
-        if (!await deleteMatchingLocalCommunityDraft(AsyncStorage, scope, expected)) {
-          throw new Error('changed');
-        }
-      } catch { throw new Error('임시저장 삭제를 확인하지 못했습니다. 다른 화면에서 바뀐 초안은 삭제하지 않습니다. 다시 확인해 주세요.'); }
-    }, () => { setLocalDraft(null); setInvalidDraftToken(null); setUsedDraft(null); setSaved(false); setDiscard(false); setDraftMessage('임시저장한 글을 삭제했습니다. 현재 입력은 유지됩니다.'); });
+      if (!await deleteMatchingLocalCommunityDraft(AsyncStorage, scope, expected)) {
+        throw new Error('changed');
+      }
+    }, () => { setLocalDraft(null); setInvalidDraftToken(null); setUsedDraft(null); setSaved(false); setDiscard(false); setDraftMessage(''); }, false);
   }
   function restoreDraft() {
     if (!localDraft || !board || !data.data) return;
@@ -712,18 +709,14 @@ export function WritePostScreen({ route }: { route: Route }) {
       const restored = { ...input, body: normalizeCommunityBody(input.body, input.images) };
       setForm(restored); setBodyCaret(null); setSelectedWork(null); setChoosingWork(!restored.workId);
       bodySelection.current = { start: restored.body.length, end: restored.body.length };
-      setUsedDraft(localDraft); setSaved(true); setDraftPrompt(false); setDraftMessage('임시저장한 글을 불러왔습니다.');
-    } catch (failure) { setDraftMessage(requestError(failure)); }
+      setUsedDraft(localDraft); setSaved(true); setDraftPrompt(false); setDraftMessage('');
+    } catch { setDraftMessage('글을 불러오지 못했습니다.'); }
   }
   if (connection.state.status === 'error' || connection.ready && !connection.reader) return <LoginRequired />;
   if (published) return <View style={styles.problem}>
-    <Text style={styles.heading}>게시글을 등록했습니다.</Text>
-    <Text accessibilityRole="alert" style={s.error}>기기의 임시저장 글을 삭제하지 못했습니다. 남은 초안을 다시 등록하지 않도록 확인해 주세요.</Text>
-    {!!action.error && <Text accessibilityRole="alert" style={s.error}>{action.error}</Text>}
     <Action label="임시저장 정리 다시 시도" disabled={action.busy} onPress={() => void action.run(async () => {
-      try { if (usedDraft) await deleteMatchingLocalCommunityDraft(AsyncStorage, scope, usedDraft); }
-      catch { throw new Error('초안을 정리하지 못했습니다. 게시글은 이미 등록되어 있습니다.'); }
-    }, () => openPost(published))} />
+      if (usedDraft) await deleteMatchingLocalCommunityDraft(AsyncStorage, scope, usedDraft);
+    }, () => openPost(published), false)} />
     <Action label="게시글 보기" disabled={action.busy} onPress={() => openPost(published)} />
   </View>;
   return <View style={styles.screen}>
@@ -731,11 +724,9 @@ export function WritePostScreen({ route }: { route: Route }) {
       <QueryStatus busy={data.busy && !data.data} error={data.error} retry={data.retry} />
       {data.data && form && <>
         <View style={styles.contextRow}><Text style={styles.contextLabel}>{board?.name}</Text></View>
-        {!route.postId && <Text style={styles.meta}>서버·회원·게시판별로 이 기기에 한 개만 수동 저장합니다. 저장하면 기존 초안이 바뀌며 다른 기기에는 동기화되지 않습니다.</Text>}
-        {!route.postId && drafts.busy && <Text style={styles.meta}>임시저장한 글 확인 중… 작성은 계속할 수 있습니다.</Text>}
-        {!route.postId && !!drafts.error && <View><Text accessibilityRole="alert" style={s.error}>임시저장한 글을 확인하지 못했습니다. 작성·등록은 가능하며 기존 초안은 유지됩니다.</Text>
+        {!route.postId && !!drafts.error && <View><Text accessibilityRole="alert" style={s.error}>글을 불러오지 못했습니다.</Text>
           <Action compact label="임시저장 다시 확인" disabled={action.busy} onPress={drafts.retry} /></View>}
-        {invalidDraftToken !== null && <View><Text accessibilityRole="alert" style={s.error}>손상된 임시저장 글을 불러올 수 없습니다. 작성·등록은 가능합니다. 새로 임시저장하려면 원본 삭제를 확인해 주세요.</Text>
+        {invalidDraftToken !== null && <View><Text accessibilityRole="alert" style={s.error}>글을 불러오지 못했습니다.</Text>
           <Action compact label="손상된 임시저장 삭제" disabled={action.busy} onPress={() => { action.clear(); setDiscard(true); }} /></View>}
         {!!draftMessage && <Text accessibilityRole="alert" style={s.text}>{draftMessage}</Text>}
         {board?.type === 'promotion' && <>
@@ -757,8 +748,6 @@ export function WritePostScreen({ route }: { route: Route }) {
         {board && board.heads.length > 1 && <View style={styles.chips}>{board.heads.map(value => <Pressable key={value} accessibilityRole="radio"
           accessibilityState={{ checked: form.head === value }} disabled={action.busy} style={[styles.chip, form.head === value && styles.chipSelected]}
           onPress={() => change({ head: value })}><Text style={styles.chipText}>{heads[value]}</Text></Pressable>)}</View>}
-        <Text style={styles.meta}>등록한 글은 커뮤니티에 공개됩니다. 스포일러를 선택하면 다른 독자에게 확인 전 제목·본문·첨부가 가려집니다. 확인 후 누구나 내용을 볼 수 있습니다.</Text>
-        <Text style={styles.meta}>제목과 본문의 양끝 공백, 첨부 이미지 표식은 글자 수에서 제외합니다.</Text>
         <Text accessibilityLabel="게시글 제목 글자 수" style={styles.meta}>제목 {titleLength.toLocaleString('ko-KR')} / 100</Text>
         <TextInput accessibilityLabel="게시글 제목" value={form.title} onChangeText={title => change({ title })} editable={!action.busy}
           placeholder="제목을 입력해 주세요." placeholderTextColor={colors.muted} style={styles.postTitleInput} />
@@ -799,7 +788,6 @@ export function WritePostScreen({ route }: { route: Route }) {
     <Modal visible={draftPrompt} transparent animationType="none" onRequestClose={() => setDraftPrompt(false)}>
       <View style={styles.backdrop}><ModalPanel visible={draftPrompt} style={styles.dialog}>
         <Text style={styles.heading}>임시저장한 글을 불러오시겠습니까?</Text>
-        <Text style={styles.meta}>불러오면 현재 입력을 바꿉니다. 새 글 쓰기를 선택하면 저장된 초안은 유지합니다.</Text>
         {!!draftMessage && <Text accessibilityRole="alert" style={s.error}>{draftMessage}</Text>}
         <View style={styles.dialogActions}><Action compact tone="quiet" label="새 글 쓰기" disabled={action.busy} onPress={() => { setDraftPrompt(false); setDraftMessage(''); }} />
           <Action compact label="불러오기" disabled={action.busy || !board} onPress={restoreDraft} /></View>
