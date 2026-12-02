@@ -167,7 +167,7 @@ function useReadingSave(workId: string | undefined, eligible: boolean, resume?: 
   }
 
   const canAutoSave = !!run.current?.current && !run.current.reviewRequired && (!run.current.draft || !!run.current.write);
-  return { enabled, canAutoSave, status, review, save, wait: () => run.current?.write };
+  return { enabled, canAutoSave, status, review, save, wait: () => run.current?.write, current: () => run.current?.current };
 }
 
 /** 상단 기록 메뉴에서 책갈피 저장·하이라이트 편집·기록 조회를 제공합니다. */
@@ -587,6 +587,11 @@ function TextReader() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frame = useRef<number | null>(null);
   const leaving = useRef(false);
+  const worldOwner = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    const owner = {}; worldOwner.current = owner;
+    return () => { if (worldOwner.current === owner) worldOwner.current = null; };
+  }, [apiUrl, client, auth.generation, workId, chapterId]);
   const validResume = !restart && data && opening?.chapterId === data.chapter.id
     && opening.contentVersion === data.contentVersion && opening.contentHash === data.contentHash
     && isTextBoundary(data.body, opening.offset) ? opening : null;
@@ -1020,6 +1025,19 @@ function TextReader() {
     leaving.current = true;
     void pending.then(saved => { if (saved) next(); }).finally(() => { leaving.current = false; });
   }
+  function openWorld() {
+    if (paged) flushPages();
+    const position = currentPosition();
+    const owner = worldOwner.current;
+    if (!owner || !data || data.kind !== 'novel' || !position || selectedPart || !restorationComplete || storage.enabled && !storage.canAutoSave) return;
+    leave(() => {
+      if (worldOwner.current !== owner || client.getSnapshot().generation !== auth.generation) return;
+      const saved = storage.current();
+      if (!recordEntry || readingStarted.current) app.navigate({ ...app.baseRoute, resumePosition: saved?.position ?? position, resumeRevision: saved?.revision ?? null,
+        bookmarkPosition: undefined, highlightPosition: undefined }, false, true);
+      app.navigate({ screen: 'world', workId, chapterId: data.chapter.id, kind: data.kind });
+    });
+  }
   useLayoutEffect(() => app.registerBackHandler(leave), [app.registerBackHandler, leave]);
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -1207,7 +1225,8 @@ function TextReader() {
       }} style={styles.footerAction}>
         <Text style={[s.text, styles.footerLabel, { color: autoContinue ? colors.green : readingPalette.muted }]}>이어보기</Text>
       </Pressable>
-      {data?.kind === 'novel' && <Pressable accessibilityRole="button" onPress={() => app.navigate({ screen: 'world', workId, chapterId, kind: data.kind })} style={styles.footerAction}><Text style={[s.text, styles.footerLabel, { color: readingPalette.text }]}>세계관</Text></Pressable>}
+      {data?.kind === 'novel' && <Pressable accessibilityRole="button" disabled={!restorationComplete || !!selectedPart || storage.status.busy || storage.enabled && !storage.canAutoSave}
+        onPress={openWorld} style={styles.footerAction}><Text style={[s.text, styles.footerLabel, { color: readingPalette.text }]}>세계관</Text></Pressable>}
       <Pressable accessibilityRole="button" onPress={() => app.navigate({ screen: 'reviews', workId, chapterId, kind: data?.kind })} style={styles.footerAction}><Text style={[s.text, styles.footerLabel, { color: readingPalette.text }]}>댓글</Text></Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="다음 회차" accessibilityState={{ disabled: !data?.next }} disabled={!data?.next} onPress={() => data?.next && move(data.next.id)} style={styles.footerAction}><Text style={[s.text, styles.footerLabel, { color: readingPalette.text }]}>다음화</Text><Icon name="next" size={14} color={data?.next ? colors.green : readingPalette.muted} /></Pressable>
     </View></View>
