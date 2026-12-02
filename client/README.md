@@ -80,6 +80,7 @@ npm ci
 | `npm run start:test` | 개발 앱에서 간이 서버·실제 개발 서버 선택 화면을 활성화합니다. `-- --go`를 붙이면 Expo Go로 실행합니다. |
 | `npm run mock` | 포트 8090에서 SDUI 간이 서버를 실행합니다. |
 | `npm run android` | Android 개발 앱을 빌드·설치하고 개발 서버에 연결합니다. |
+| `npm run build:apk` | 기기 연결 없이 ARM64 Release APK를 `dist/mobtwig-release.apk`에 생성합니다. |
 | `npm run android:go` | Android 기기·에뮬레이터의 Expo Go로 앱을 엽니다. 네이티브 빌드는 하지 않습니다. |
 | `npm run ios` | macOS에서 iOS 개발 앱을 빌드·설치하고 개발 서버에 연결합니다. |
 | `npm run ios:go` | macOS의 iOS 시뮬레이터에서 Expo Go로 앱을 엽니다. |
@@ -91,15 +92,17 @@ npm ci
 
 플랫폼별 번들 생성은 APK·IPA 빌드나 실기기 설치와 구분합니다. 개발 서버는 `Ctrl+C`로 종료합니다.
 
+APK 파일만 만들 때는 `client/`에서 `npm run build:apk`를 실행합니다. 저장소 루트에서는 `npm --prefix client run build:apk`로 실행할 수 있습니다. 이 명령은 네이티브 설정 반영·Release 빌드·`dist/` 복사를 수행하며 기기를 검색하거나 설치하지 않습니다. API 주소는 Expo의 production 환경 파일 우선순위로 읽으므로 개발용 `.env`와 구분하려면 Git에서 제외되는 `.env.production`에 `EXPO_PUBLIC_API_URL`을 설정합니다. JavaScript 번들이 APK에 포함되어 Expo 개발 서버 없이 실행됩니다. JDK·Android SDK 설치 조건과 프로젝트의 기존 서명 설정을 사용합니다.
+
 ### Android 실행 준비
 
 Expo Go는 프로젝트 SDK와 호환되는 Expo Go 앱이 필요합니다. 개발 앱은 프로젝트의 네이티브 모듈을 포함하여 직접 설치하는 앱이며, `npm run android`로 처음 설치한 뒤 일반 JavaScript·TypeScript 수정은 `npm start`와 Fast Refresh로 확인합니다. 네이티브 의존성이나 네이티브 설정을 변경하면 다시 빌드합니다.
 
 Android 개발 앱을 빌드하려면 JDK 21과 Android Studio의 Android SDK를 설치하고 `JAVA_HOME`·`ANDROID_HOME`을 설정합니다. SDK의 `platform-tools`를 PATH에 추가합니다. 에뮬레이터는 Device Manager에서 만들며 실제 휴대폰은 USB 또는 무선 디버깅으로 연결하고 `adb devices -l`에 `device`로 표시되는지 확인합니다. `npm run android -- --device`로 실행할 기기를 선택할 수 있습니다. iOS 네이티브 빌드와 iOS 시뮬레이터 실행에는 macOS와 Xcode가 필요합니다. Windows에서 iPhone의 Expo Go를 사용할 때는 `npm run start:go`의 QR을 사용합니다.
 
-Windows의 `npm run android`는 한글 경로 및 C++ 빌드 경로 길이 문제를 피하도록 사용자 드라이브의 `MobtwigDev/<프로젝트 경로 해시>`에 짧은 정션 경로를 자동으로 만듭니다. 정션은 원본 `client/`를 가리키며 파일을 복사하지 않습니다. 팀원마다 자신의 저장소 경로에 맞춰 생성되므로 다른 사람의 절대 경로를 설정할 필요가 없습니다. `metro.config.js`는 실제 원본 경로를 감시하여 코드 수정과 의존성 변경을 반영합니다.
+Windows의 `npm run android`와 `npm run build:apk`는 한글 경로 및 C++ 빌드 경로 길이 문제를 피하도록 사용자 드라이브의 `MobtwigDev/<프로젝트 경로 해시>`에 짧은 정션 경로를 자동으로 만듭니다. 정션은 원본 `client/`를 가리키며 파일을 복사하지 않습니다. 팀원마다 자신의 저장소 경로에 맞춰 생성되므로 다른 사람의 절대 경로를 설정할 필요가 없습니다. `metro.config.js`는 실제 원본 경로를 감시하여 코드 수정과 의존성 변경을 반영합니다.
 
-한글이 포함된 원본 `client/` 폴더에서 위 명령을 실행합니다. `start`·`start:go`·`start:test`·`android:go`·`web`·`mock`·`typecheck`·`test`·`docs`와 `npx expo export --platform all`은 한글 원본 경로를 그대로 사용합니다. Android 네이티브 빌드는 짧은 경로를 준비하는 `npm run android`를 사용합니다. `npx expo run:android`나 `android/gradlew.bat`를 원본 경로에서 직접 실행하면 이 처리를 거치지 않습니다.
+한글이 포함된 원본 `client/` 폴더에서 위 명령을 실행합니다. `start`·`start:go`·`start:test`·`android:go`·`web`·`mock`·`typecheck`·`test`·`docs`와 `npx expo export --platform all`은 한글 원본 경로를 그대로 사용합니다. Android 네이티브 빌드는 짧은 경로를 준비하는 `npm run android` 또는 `npm run build:apk`를 사용합니다. `npx expo run:android`나 `android/gradlew.bat`를 원본 경로에서 직접 실행하면 이 처리를 거치지 않습니다.
 
 프로젝트의 한글 경로 처리와 개발 도구의 설치 조건은 별개입니다. Android SDK·JDK·Gradle 캐시의 위치는 각 PC의 설정을 사용하며, `ios`·`ios:go`는 앞서 설명한 macOS 실행 조건을 따릅니다.
 
