@@ -23,7 +23,7 @@ export function worldScreen(options = {}) {
   let active, tree, rangeProps = null, ignored = 0;
   let auth = { status: 'authenticated', generation: 1, member: { id: '13' } }, client = { getSnapshot: () => auth };
   let apiUrl = 'https://api.example.test', workId = 'novel-world';
-  const calls = [];
+  const calls = [], navigation = [];
   const jsx = (type, props) => ({ type, props });
   const memo = (create, dependencies) => { const index = active.cursor++, old = active.cells[index];
     if (!old || dependencies.some((value, i) => !Object.is(value, old.dependencies[i]))) active.cells[index] = { dependencies, value: create() };
@@ -45,14 +45,16 @@ export function worldScreen(options = {}) {
     useRef: initial => { const index = active.cursor++; return active.cells[index] ??= { current: initial }; }, useMemo: memo,
     useEffect: (run, dependencies) => effect('effects', run, dependencies), useLayoutEffect: (run, dependencies) => effect('layouts', run, dependencies),
     useMemberAuth: () => ({ client, state: auth }), useApiUrl: () => apiUrl,
-    useApp: () => ({ baseRoute: { workId }, back() {}, navigate() {} }),
+    useApp: () => ({ baseRoute: { ...options.route, workId }, back() { navigation.push({ back: true }); },
+      navigate(route, reset, replace) { navigation.push({ route, reset, replace }); } }),
     fetchWorkWorld: async (_url, _client, id, authenticated, signal) => { calls.push({ method: 'GET', id, signal });
       return options.read ? options.read(id, auth.member?.id, signal) : world(authenticated ? 2 : 0, id); },
     setWorldRange: async (_client, id, chapterId, signal) => { calls.push({ method: 'SAVE', id, chapterId, signal });
       if (options.save) return options.save(id, chapterId, signal);
       return { ...world(chapterId === '12' ? 2 : 1, id), scope: { mode: chapterId === null ? 'automatic' : 'manual', chapterId: chapterId ?? '11', chapterNumber: chapterId === '12' ? 2 : 1, readChapterNumber: 1 } };
     },
-    isOpenWorldEntry, entryTypes: { CHARACTER: { color: 'green' } }, styles: {}, colors: {}, s: {}, StyleSheet: { absoluteFill: {} },
+    isOpenWorldEntry, entryTypes: { CHARACTER: { color: 'green', label: '인물' }, WORLD: { color: 'blue', label: '세계관' },
+      ITEM: { color: 'brown', label: '사물' }, CONCEPT: { color: 'grey', label: '고유 설정' } }, styles: {}, colors: {}, s: {}, StyleSheet: { absoluteFill: {} },
   };
   for (const name of ['View', 'Text', 'Modal', 'Pressable', 'ScrollView', 'Icon', 'IconButton', 'Action', 'ActivityIndicator', 'ModalPanel', 'TextInput', 'Image', 'EmptyState', 'WorldGraph']) sandbox[name] = name;
   runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, sandbox);
@@ -82,12 +84,13 @@ export function worldScreen(options = {}) {
   async function flush() { for (let i = 0; i < 8; i++) { if (root.dirty || range.dirty || !tree) render(); commit(); await new Promise(resolve => setImmediate(resolve)); } }
   const text = () => nodes().filter(node => node.type === 'Text').map(node => [node.props.children].flat(Infinity).join('')).join(' ');
   const find = label => nodes().find(node => node.props.label === label || node.props.accessibilityLabel === label);
-  return { calls, nodes, text, find, flush, get rangeProps() { return rangeProps; }, get ignored() { return ignored; },
+  return { calls, navigation, nodes, text, find, flush, get rangeProps() { return rangeProps; }, get ignored() { return ignored; },
     async press(label) { const node = find(label); assert.ok(node, label); assert.ok(!node.props.disabled); node.props.onPress(); await flush(); },
     async selectEntry() { const entry = nodes().find(node => node.type === 'Pressable' && node.props.children?.[0]?.type === 'View');
       assert.ok(entry); entry.props.onPress(); await flush(); },
     async chapter(id) { const radio = nodes().find(node => node.props.accessibilityRole === 'radio' && node.key === id);
-      const candidate = radio ?? nodes().filter(node => node.props.accessibilityRole === 'radio')[id === null ? 0 : id === '11' ? 1 : 2];
+      const candidate = radio ?? nodes().filter(node => node.props.accessibilityRole === 'radio' && Array.isArray(node.props.children)
+        && node.props.children[0]?.type === 'Text')[id === null ? 0 : id === '11' ? 1 : 2];
       assert.ok(candidate); candidate.props.onPress(); await flush(); },
     change({ work, member, server, status } = {}, effects = true) {
       if (work) workId = work;

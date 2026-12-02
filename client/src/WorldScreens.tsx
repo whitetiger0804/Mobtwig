@@ -34,6 +34,7 @@ function WorldPage({ terms }: { terms: boolean }) {
   const data = result?.owner === owner ? result.data : null;
   const error = !workId ? '작품을 선택해 주십시오.' : result?.owner === owner ? result.error : '';
   const [query, setQuery] = useState('');
+  const [entryType, setEntryType] = useState<WorldEntryType | 'all'>('all');
   const [selection, setSelection] = useState<{ source: WorkWorld; id: string } | null>(null);
   const [rangeOpen, setRangeOpen] = useState<WorkWorld | null>(null);
   const selectedEntry = data && selection?.source === data ? data.entries.find(entry => entry.id === selection.id) : null;
@@ -46,7 +47,7 @@ function WorldPage({ terms }: { terms: boolean }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setSelection(null); setRangeOpen(null); setQuery('');
+    setSelection(null); setRangeOpen(null); setQuery(''); setEntryType('all');
     if (!workId) return;
     if (auth.status === 'checking') return;
     void fetchWorkWorld(apiUrl, client, workId, auth.status === 'authenticated', controller.signal)
@@ -56,8 +57,9 @@ function WorldPage({ terms }: { terms: boolean }) {
     return () => controller.abort();
   }, [owner]);
 
-  const entries = data?.entries.filter(entry => query.trim() === '' || isOpenWorldEntry(entry)
-    && (entry.name + ' ' + entry.summary).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
+  const entries = data?.entries.filter(entry => (entryType === 'all' || entry.type === entryType)
+    && (query.trim() === '' || isOpenWorldEntry(entry)
+      && (entry.name + ' ' + entry.summary).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))) ?? [];
   return <View style={styles.world}>
     <View style={styles.header}>
       <IconButton icon="back" label="세계관에서 돌아가기" onPress={app.back} />
@@ -83,6 +85,13 @@ function WorldPage({ terms }: { terms: boolean }) {
           </View>
           <Text style={[s.subtitle, styles.sectionTitle]}>{terms ? '고유 용어' : '전체 관계도'}</Text>
           {terms ? <>
+            <View accessibilityRole="radiogroup" accessibilityLabel="설정집 유형" style={styles.typeFilters}>
+              {([['all', '전체'], ...Object.entries(entryTypes).map(([type, item]) => [type, item.label])] as [WorldEntryType | 'all', string][]).map(([type, label]) =>
+                <Pressable key={type} accessibilityRole="radio" accessibilityLabel={`설정집 ${label}`} accessibilityState={{ checked: entryType === type }}
+                  onPress={() => setEntryType(type)} style={[styles.typeFilter, entryType === type && styles.typeFilterSelected]}>
+                  <Text style={[s.text, entryType === type && styles.selectedText]}>{label}</Text>
+                </Pressable>)}
+            </View>
             <View style={styles.search}><Icon name="search" size={18} /><TextInput accessibilityLabel="세계관 용어 검색" value={query} onChangeText={setQuery} placeholder="용어 검색" placeholderTextColor={colors.muted} style={[s.text, styles.searchInput]} /></View>
             {entries.length === 0 ? <EmptyState title="표시할 고유 용어가 없습니다." /> : entries.map(entry => <Pressable key={entry.id}
               accessibilityRole="button" disabled={!isOpenWorldEntry(entry)} onPress={() => { if (isOpenWorldEntry(entry)) setSelection({ source: data, id: entry.id }); }} style={styles.term}>
@@ -215,6 +224,9 @@ const styles = StyleSheet.create({
   nodeLabel: { color: colors.ink, fontSize: 12, fontWeight: '600', textAlign: 'center' }, lockLabel: { color: colors.muted, fontSize: 10 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: colors.line, marginBottom: 8 },
   searchInput: { flex: 1, minHeight: 44 }, term: { paddingVertical: 16, gap: 8, borderBottomWidth: 1, borderColor: colors.line }, summary: { lineHeight: 22 },
+  typeFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
+  typeFilter: { minHeight: 40, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 16, borderWidth: 1, borderColor: colors.line },
+  typeFilterSelected: { backgroundColor: colors.pale, borderColor: colors.green },
   footer: { paddingHorizontal: 24, paddingVertical: 12 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 20 },
   panel: { width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '85%', backgroundColor: '#FFFFFF', padding: 20, borderRadius: 20, gap: 12 },
